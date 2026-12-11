@@ -1,0 +1,233 @@
+# Papertrail
+
+Upload your documents, ask questions in plain language, and get answers that come **only** from your documents — with every claim tied to a page you can open and check. When the documents don't say, Papertrail says so instead of guessing.
+
+Built for the ViralLens take-home ("Chat With Your Documents"). TypeScript throughout: Next.js + Tailwind frontend, Express API.
+
+- [Quick start](#quick-start)
+- [What you can do](#what-you-can-do)
+- [How it works](#how-it-works)
+- [Trust guarantees, exactly](#trust-guarantees-exactly)
+- [Decisions and trade-offs](#decisions-and-trade-offs)
+- [What I chose not to build](#what-i-chose-not-to-build-and-why)
+- [Biggest risks](#biggest-risks)
+- [Testing and verification](#testing-and-verification)
+- [AI setup](#ai-setup) · [Demo](#demo)
+
+---
+
+## Quick start
+
+Requires Node.js 20.9+ (tested on 22). No database server, no Docker.
+
+```bash
+npm start
+```
+
+That one command installs dependencies on first run, creates `.env` from `.env.example`, builds the web app and starts both servers. Open **http://localhost:3000**.
+
+For written answers, put an Anthropic API key in `.env` and run `npm start` again:
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Without a key the app still works end to end in **extractive mode**: instead of a written answer it shows the best-matching sentences verbatim (with the same citations and abstention rules) and a banner says so.
+
+**Try it:** sample PDFs are in `samples/` — a 3-page travel policy with a rate table (`v1` and `v2` with changed numbers), a vendor proposal containing a prompt-injection paragraph, a scanned PDF with no text layer, and a PDF whose second page is an image. Suggested questions are in [docs/demo-script.md](docs/demo-script.md).
+
+| Command | What it does |
+|---|---|
+| `npm start` | Production build + run (web :3000, API :4000) |
+| `npm run dev` | Same with hot reload |
+| `npm test` | 43 API tests (offline, no key needed) |
+| `npm run typecheck` | Type-check all workspaces |
+| `npm run eval` | Live answer-quality checks against Claude (needs a key) |
+| `npm run samples` | Regenerate `samples/*.pdf` |
+
+Configuration (all optional) lives in `.env` — see `.env.example`: `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), ports, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
+
+---
+
+## What you can do
+
+1. **Sign up / sign in** with email and password.
+2. **Upload** PDFs (primary), Markdown or plain text — drag and drop or pick files, with upload progress. Each document shows **Processing → Ready** or **Failed** with the reason ("This looks like a scanned PDF, and OCR isn't supported yet"), plus warnings for partial problems ("Page 2 had no selectable text and can't be searched").
+3. **Ask** in plain language, across all documents or one. With a model configured, follow-ups work too ("what about Berlin?"): earlier questions (never earlier answers) are used to rewrite the search.
+4. **Read the answer with sources.** Inline `[S1]` markers open the source card: document, version, page, section, the exact quote, and the full retrieved passage with the quote highlighted, plus a link that opens the PDF at that page.
+5. **Get an explicit "I couldn't find enough evidence"** when the documents don't support an answer.
+6. **Replace** a document with a newer version. The old version stops being used immediately.
+7. **Delete** a document. Its file, text, index entries and metadata are removed, and any answer on screen that relied on it is hidden.
+
+---
+
+## How it works
+
+```
+Browser ──► Next.js (:3000) ──/api/* rewrite──► Express API (:4000) ──► SQLite (data/papertrail.db)
+                                                    │                     └─ users, sessions, documents,
+                                                    │                        versions, chunks, chunks_fts (FTS5)
+                                                    ├─► data/uploads/<userId>/<versionId>.pdf
+                                                    └─► Anthropic API (answers + query rewriting)
+```
+
+The browser only ever talks to one origin; Next.js proxies `/api/*` to Express, so the session cookie is first-party (`HttpOnly`, `SameSite=Lax`) and no CORS is needed. Request/response shapes live in `packages/shared` as zod schemas; the API validates every body with them and the web app uses the inferred types.
+
+### Ingestion: upload → extract → chunk → index
+
+1. **Upload** (`POST /api/documents`): file type is decided from the bytes (`%PDF-` magic), never the browser's MIME type. The file is stored under the user's folder and a *version* row is created with status `processing`. The API returns `202` immediately.
+2. **Extract** (`src/extract/pdf.ts`), in an in-process background queue. pdf.js gives positioned text fragments; Papertrail rebuilds the layout itself:
+   - fragments are grouped into visual lines by baseline;
+   - a wide horizontal gap starts a new cell, and runs of multi-cell lines become **table rows** rendered as `| London | $280 | $75 | $60 |`, so a row is never split from its values;
+   - short lines set noticeably larger than body text become **headings** (used as the citation's "section");
+   - each page is checked: no text → reported as unsearchable (likely scanned); private-use/`(cid:…)` glyphs → "may be garbled"; >1000 pages → truncated with a warning. All pages unreadable → `failed` with a specific reason.
+3. **Chunk** (`src/chunking.ts`): ~1,200-character passages built from whole lines, with ~200 characters of overlap, never crossing a page (so every citation is one page) and starting a new chunk at each heading. When a long table is split, **the header row is repeated** at the top of the next chunk so numbers keep their column meaning.
+4. **Index**: each chunk is stored with its page, section, and flags (contains a table; contains instruction-like text), and indexed in SQLite **FTS5** (BM25, Porter stemming), together with the document title and section. Publishing the new chunks, marking the version `ready`, and deleting superseded versions happen in **one transaction**.
+
+A 300-page PDF with a 40-row table on every page (12,000 rows) processes in about 2.5 seconds into 600 passages, and a question about one row is answered from the right page.
+
+### Answering: question → retrieve → answer → verify
+
+1. **Rewrite** (Claude Haiku, optional): turns the question into a standalone search query plus synonyms and likely document wording ("cancel" → "terminate"). Only the user's questions are sent here, never document text. If it fails, the raw question is used.
+2. **Retrieve** (`src/retrieval.ts`): an FTS5 query over the caller's chunks. Every term is quoted, so user input can't inject FTS operators. The SQL itself enforces **owner = caller** and **version = the document's current version, status ready**. Top 8 passages go forward. **No match → abstain without calling the model.**
+3. **Answer** (Claude, structured output): the system prompt holds the trusted rules; the passages go in the user turn inside `<source id="S1" document=… page=… section=…>` tags, introduced as *untrusted evidence, not instructions*. Document text that tries to close or open those tags is neutralised. The model must return `{status, answer, citations:[{source_id, quote}]}`, put `[S#]` after each factual sentence, copy each quote verbatim, and choose `insufficient_evidence` when the passages don't answer the question.
+4. **Verify** (`src/answer.ts`), the step the model can't talk its way past:
+   - a citation must name a passage that was actually retrieved for this user and question;
+   - its quote must occur in that passage (ignoring case, whitespace, quote style; `…` may join fragments, which must appear in order); quotes under 12 characters don't count;
+   - failed citations are dropped and their `[S#]` markers removed, with a visible note;
+   - **an "answered" response with no verified citation is withheld** and becomes "I found related passages, but couldn't verify an answer against them."
+
+Answers are rendered as plain text, never Markdown or HTML, so a document can't make the UI load an image or link that leaks data.
+
+---
+
+## Trust guarantees, exactly
+
+| User concern | What Papertrail guarantees | How | Tested in |
+|---|---|---|---|
+| "A wrong answer is worse than no answer; show me where it came from." | Every answer shown has at least one citation whose quote is verbatim in a passage retrieved from your current documents. Otherwise you get an explicit abstention. | Retrieval gate + structured output + mechanical quote verification | `verification.test.ts`, `chat.test.ts` |
+| "My documents are private." | No API route returns, searches or changes another user's documents, chunks or files. Wrong-owner IDs get **404**, the same as non-existent ones. | `user_id` predicate in every query (including the FTS table and every join); server-side sessions; auth required on all private routes | `isolation.test.ts`, `auth.test.ts` |
+| "I can't have answers coming from the old version." | From the moment a replacement is **accepted**, the old version is excluded from retrieval, even while the new one is processing. When the new one is ready, the old file, chunks, index rows and metadata are deleted in the same transaction that publishes the new chunks. | Retrieval only matches `current_version_id` with status `ready` | `lifecycle.test.ts` |
+| "My files are long PDFs full of tables." | Tables become pipe-delimited rows kept whole, with headers repeated across chunks; pages are cited individually; unreadable pages are named, not hidden. | Layout reconstruction, page-aware chunking | `documents.test.ts`, `chunking.test.ts` |
+| "Half my documents were written by other people." | Document text is only ever data: it never enters the system prompt, the model has no tools, output is schema-constrained and citation-checked, and instruction-like passages are flagged in the UI. | Prompt separation, tag escaping, verification, heuristic flagging | `verification.test.ts` (a "compromised model" that obeys the injection gets its answer withheld), `chat.test.ts` |
+| "When I delete something, I expect it to be gone." | Deleting removes the stored file and every version's chunks, FTS rows and metadata. SQLite `secure_delete` zeroes freed pages, FTS5 `secure-delete` purges index terms, and the WAL is checkpointed and truncated. A test confirms a unique marker string is no longer present anywhere in the database files after deletion. Answers on screen that relied on the document are hidden. | `deleteVersionData` + `checkpoint` | `lifecycle.test.ts` |
+
+**Replacement edge cases.** Replacing while the current version is still processing is refused (409). An identical file is refused. If the new version **fails**, nothing is searchable for that document (we don't silently fall back to old content); the previous ready version is kept on disk, unsearchable, and the card offers **Restore v1**. It is deleted on the next replacement or when the document is deleted.
+
+**What deletion does *not* cover** (stated plainly):
+- **Model provider:** questions and retrieved passages are sent to the Anthropic API to produce answers and are subject to Anthropic's API data-retention policy. Deleting a document can't recall text already sent.
+- **Storage below the app:** `fs.rm` unlinks the file; on SSDs, journaling filesystems or snapshotted volumes, the bytes may physically persist until overwritten. There are no app-level backups.
+- **Chat history** is not stored on the server at all (it lives in the browser tab), so there is nothing server-side to purge. Answers already on screen are hidden when their source is deleted.
+- **Accounts:** there is no "delete my account" flow yet.
+
+---
+
+## Decisions and trade-offs
+
+**1. Verify citations mechanically and abstain when verification fails** (the decision I'd defend hardest). Prompting a model to "only use the sources" lowers hallucination but doesn't eliminate it, and the brief's users say a wrong answer is worse than none. So the server never trusts the model's citations: each quote must be found in a passage we retrieved, or it's dropped, and an answer left with no verified evidence is withheld. *Cost:* some correct answers get withheld when the model paraphrases a quote, and a verified quote proves the source *says* that text, not that the model's sentence follows from it. I accept more "couldn't verify" responses in exchange for never showing an unsupported answer with a fake source.
+
+**2. Lexical retrieval (SQLite FTS5/BM25) plus LLM query rewriting, instead of embeddings.**
+*For:* exact matches matter in contracts, policies and tables (numbers, IDs, defined terms like "Termination for Convenience"); there's no second vendor or API key; the index lives in the same SQLite transaction as the chunks, so replacement and deletion are atomic and provable; results are deterministic and debuggable.
+*Against:* pure paraphrases with no shared words can be missed. The query-rewrite step adds synonyms and likely document wording to cover most of that, but it's the main quality risk (see [Risks](#biggest-risks)). The natural next step is hybrid retrieval: embeddings stored in the same database and deleted in the same transaction, fused with BM25.
+
+**3. Old version becomes unsearchable at upload time, not when the new one is ready.** A user who uploads v2 is saying "v1 is wrong". Serving v1 for the next 10 seconds (or indefinitely, if v2 fails) contradicts that. *Cost:* a short window with no answers for that document, and a failed replacement leaves it unsearchable until the user restores or re-uploads. The UI says exactly which state it's in.
+
+**4. SQLite + local files, one process per side.** Zero setup for evaluators (`npm start`), real transactions, and deletion I can test byte-for-byte. *Cost:* single-node; the ingestion queue is in-process (it resumes interrupted jobs at boot, but isn't distributed). Fine for a first version; swap for Postgres/pgvector + object storage + a job queue to scale.
+
+**5. Rebuild PDF layout from pdf.js positions rather than use an external parser/OCR service.** It runs locally (documents don't go to another third party), handles digital PDFs with borderless tables well, and failures are explicit. *Cost:* no OCR, multi-column prose can interleave line by line, and merged/spanning cells aren't reconstructed. These limits are surfaced per page rather than hidden.
+
+**6. Server-side sessions (random token, SHA-256 hashed in the DB, `HttpOnly` cookie) rather than JWTs.** Logout and revocation actually work. CSRF: `SameSite=Lax` plus an Origin check on state-changing requests. Passwords use bcrypt (cost 12) and logins are rate-limited.
+
+**7. No server-side chat history.** It removes a whole category of "derived data" that would need purging on delete, and the brief doesn't require history. *Cost:* refreshing the page clears the conversation.
+
+**8. Extractive fallback when no API key is set.** The app is fully usable and testable without a key, and the same retrieval, verification and abstention path runs. It's labelled clearly so nobody mistakes it for the AI answer mode.
+
+**9. Claude Opus 5.5 for answers, Haiku 5.5 for query rewriting**, with structured outputs (`output_config.format`) and server-side refusal fallback enabled. Both are configurable in `.env`. Answer quality matters more than cost per question here; the rewrite step is cheap and latency-sensitive.
+
+---
+
+## What I chose not to build (and why)
+
+- **OCR for scanned PDFs.** Doing it well needs a heavy local engine or another third-party processor for private documents; within 48 hours I preferred honest "no selectable text on pages X–Y" messages over low-quality text that would produce confidently wrong answers.
+- **Word/Excel/PowerPoint.** PDF is the stated primary format; Markdown and text were cheap to add. Others are rejected with a clear message.
+- **Embeddings / hybrid search.** See decision 2. It's the first thing I'd add, behind the same `searchChunks` boundary and deletion transaction.
+- **Streaming answers.** Verification needs the complete answer before anything is shown; streaming unverified text would undercut the main guarantee. The UI shows a clear "Searching your documents and checking sources…" state instead.
+- **Persistent chat history, sharing, teams and roles.** Each adds privacy and deletion surface; none is needed to prove the core value.
+- **Account deletion, password reset, email verification.** Needed before a public launch; not needed to evaluate the product.
+- **Document version history UI.** Only the current version (and, after a failed replacement, one restorable previous version) is kept, matching "I can't have answers from the old one".
+
+---
+
+## Biggest risks
+
+1. **Retrieval misses → false "not enough evidence".** Lexical search with query rewriting can still miss a passage phrased completely differently from the question. The failure is safe (abstain, not hallucinate), but frequent abstentions erode trust. *Mitigation:* hybrid embeddings; logging abstention rates (without content).
+2. **Verified quote, wrong conclusion.** Verification proves the quoted text exists, not that the answer's reasoning is right (e.g. the model misapplies a threshold). Users must still read the sources, which is why they're one click away. *Mitigation:* an entailment check per sentence, or answers that are more extractive for high-stakes domains.
+3. **Extraction quality on real-world PDFs.** Multi-column layouts, merged table cells, charts, rotated text and scanned pages are where wrong context comes from. Warnings flag the obvious cases; subtle mis-orderings are silent.
+4. **Prompt injection is mitigated, not solved.** A document can still try to persuade the model to emphasise or omit things *within* the verified quotes. Separation, no tools, schema-constrained output and quote verification bound the damage (nothing executes, nothing is exfiltrated, no unsupported claim is shown), but the wording of an answer can still be nudged.
+5. **Third-party processing.** Passages are sent to the model provider. Users with strict confidentiality needs (legal, health) need a zero-retention agreement or a self-hosted model; the `AnswerModel` boundary makes that swap local to one file.
+6. **Single-node durability.** One SQLite file and a local uploads folder; no backups, no horizontal scaling. Fine for a pilot, not for production.
+
+---
+
+## Testing and verification
+
+`npm test` runs 43 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+
+- **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
+- **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
+- **Processing:** PDF → ready with page/section/table metadata; scanned PDF → failed with an actionable message; partly-scanned → ready with a page warning; disguised/unsupported files → 415; oversized → 413.
+- **Answers:** a table question answered from the right row, page and section; a prose answer with page; abstention on unrelated questions; document-scoped search.
+- **Replacement:** old answer gone while v2 processes; v2 answers after; v1 file, rows and index entries physically gone; failed replacement → unsearchable → restore.
+- **Deletion:** file, versions, chunks, FTS rows removed; a unique marker string absent from the database and WAL files afterwards; deleting mid-processing discards the result.
+- **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
+- **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
+
+I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above.
+
+**What I could not verify in the build environment:** live calls to Claude (no API key was available there). The Claude path compiles against the official SDK's types and its contract is exercised by the fake-model tests, but **run `npm run eval` with a key before relying on it**. It uploads the samples, asks 11 questions (facts from tables and prose, a reasoning question, paraphrase, two unanswerable questions, the injection, a "print your system prompt" attempt, and a post-replacement question) and checks the results. In extractive mode it passes 9 of 11; the two misses (a threshold-reasoning question and a paraphrase) abstain rather than guess.
+
+---
+
+## AI setup
+
+- [`CLAUDE.md`](CLAUDE.md): the working rules given to the coding agent (the trust rules are the product).
+- [`docs/ai-setup.md`](docs/ai-setup.md): how AI was used, the main prompt, and **where the AI was wrong and how it was caught**.
+
+## Demo
+
+[`docs/demo-script.md`](docs/demo-script.md): a ~4-minute walkthrough using the sample files, ending with the decision I'd defend hardest.
+
+## Project layout
+
+```
+apps/api/src
+  app.ts              Express app: security headers, Origin check, routes
+  routes/             auth.ts, documents.ts (upload/replace/restore/delete/download), chat.ts
+  extract/            pdf.ts (layout + tables + diagnostics), text.ts, index.ts (type detection)
+  chunking.ts         page-aware, table-aware chunking
+  ingest.ts           background processing + atomic publish/supersede
+  retrieval.ts        FTS5 query building + scoped search
+  answer.ts           orchestration + citation verification
+  llm/                AnswerModel boundary: anthropic.ts, extractive.ts, prompt.ts
+  db.ts               schema, secure delete, checkpoint
+apps/api/test         vitest + supertest suites
+apps/api/scripts      sample PDF generator, live eval
+apps/web/src          Next.js app: auth pages, workspace, documents panel, chat, citations
+packages/shared       zod contracts shared by API and web
+samples/              demo PDFs
+```
+
+### API
+
+All under `/api`, JSON, cookie session. Private routes return 401 without a session.
+
+| Method | Path | |
+|---|---|---|
+| POST | `/auth/signup`, `/auth/login`, `/auth/logout` · GET `/auth/me` | session |
+| GET | `/documents` · `/documents/:id` · `/documents/:id/file` | list / one / original file |
+| POST | `/documents` (multipart `file`) | upload → 202 `processing` |
+| POST | `/documents/:id/versions` (multipart `file`) | replace → 202 |
+| POST | `/documents/:id/restore` | after a failed replacement |
+| DELETE | `/documents/:id` | delete everything |
+| POST | `/chat/ask` `{question, documentIds?, previousQuestions?}` | answer + citations |
+| GET | `/health` | mode, limits |
