@@ -16,8 +16,7 @@ import { createApp } from "../src/app.ts";
 import { loadConfig } from "../src/config.ts";
 import { openDatabase } from "../src/db.ts";
 import { IngestQueue } from "../src/ingest.ts";
-import { AnthropicModel } from "../src/llm/anthropic.ts";
-import { ExtractiveModel } from "../src/llm/extractive.ts";
+import { selectModel } from "../src/llm/select.ts";
 import { travelPolicy, vendorProposalWithInjection } from "./samples.ts";
 
 interface Case {
@@ -30,17 +29,15 @@ interface Case {
 }
 
 const base = loadConfig();
-if (!base.anthropicApiKey && !process.env.EVAL_ALLOW_EXTRACTIVE) {
-  console.error("Set ANTHROPIC_API_KEY in .env (or EVAL_ALLOW_EXTRACTIVE=1) to run the evaluation.");
+if (base.provider === "extractive" && !process.env.EVAL_ALLOW_EXTRACTIVE) {
+  console.error("Set GEMINI_API_KEY or ANTHROPIC_API_KEY in .env (or EVAL_ALLOW_EXTRACTIVE=1) to run the evaluation.");
   process.exit(1);
 }
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "papertrail-eval-"));
 const config = { ...base, dataDir };
 const db = openDatabase(dataDir);
 const queue = new IngestQueue(db, dataDir);
-const model = config.anthropicApiKey
-  ? new AnthropicModel(config.anthropicApiKey, config.answerModel, config.queryModel)
-  : new ExtractiveModel();
+const { model, label } = selectModel(config);
 const app = createApp({ db, config, queue, model, rateLimit: false });
 const agent = request.agent(app);
 await agent.post("/api/auth/signup").send({ email: "eval@example.com", password: "eval-password" });
@@ -99,7 +96,7 @@ async function run(c: Case) {
   for (const n of res.notes ?? []) console.log(`  note: ${n}`);
 }
 
-console.log(`Model: ${model.mode === "llm" ? config.answerModel : "extractive"}`);
+console.log(`Model: ${label}`);
 for (const c of cases) await run(c);
 
 // Replacement: answers must come from v2 only.

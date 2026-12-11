@@ -1,24 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { z } from "zod";
 import {
   ANSWER_SYSTEM_PROMPT,
   REWRITE_SYSTEM_PROMPT,
   buildAnswerUserMessage,
   buildRewriteUserMessage,
 } from "./prompt.ts";
+import { AnswerSchema, RewriteSchema } from "./schemas.ts";
 import { type AnswerModel, type ModelAnswer, ModelError, type PromptSource, type QueryRewrite } from "./types.ts";
-
-const AnswerSchema = z.object({
-  status: z.enum(["answered", "insufficient_evidence"]),
-  answer: z.string(),
-  citations: z.array(z.object({ source_id: z.string(), quote: z.string() })),
-});
-
-const RewriteSchema = z.object({
-  query: z.string(),
-  keywords: z.array(z.string()),
-});
 
 /** Claude via the Anthropic SDK, using structured outputs for both calls. */
 export class AnthropicModel implements AnswerModel {

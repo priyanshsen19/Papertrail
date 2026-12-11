@@ -12,7 +12,7 @@ import type { AnswerModel } from "../src/llm/types.ts";
 
 export function makeTestApp(model: AnswerModel = new ExtractiveModel(), overrides: Partial<Config> = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "papertrail-test-"));
-  const config = loadConfig({ dataDir, anthropicApiKey: null, cookieSecure: false, ...overrides });
+  const config = loadConfig({ dataDir, anthropicApiKey: null, geminiApiKey: null, provider: "extractive", cookieSecure: false, ...overrides });
   const db = openDatabase(dataDir);
   const queue = new IngestQueue(db, dataDir);
   const app = createApp({ db, config, queue, model, rateLimit: false });

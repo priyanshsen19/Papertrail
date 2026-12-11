@@ -94,7 +94,7 @@ export default function Workspace() {
       {health?.mode === "extractive" && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900" role="note">
           <strong>Extractive mode:</strong> no AI model is configured on the server, so answers are the closest matching
-          passages quoted verbatim. Set <code>ANTHROPIC_API_KEY</code> to get written answers (still citation-checked).
+          passages quoted verbatim. Set <code>GEMINI_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> to get written answers (still citation-checked).
         </div>
       )}
       {loadError && (
