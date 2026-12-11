@@ -45,7 +45,11 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
 
-Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
+Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `WEB_HOST`, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
+
+### Deploying
+
+Papertrail needs **one long-running server with a persistent disk** (SQLite, uploaded files and a background ingest queue live on the machine), so serverless hosts such as Vercel don't fit: the API wouldn't exist and data wouldn't survive. [deploy/oracle/README.md](deploy/oracle/README.md) walks through a free Oracle Cloud "Always Free" VM: one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. The same script works on any Ubuntu VM.
 
 ---
 
