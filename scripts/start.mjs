@@ -4,7 +4,8 @@
  *
  *  1. installs dependencies if node_modules is missing
  *  2. creates .env from .env.example if there is none
- *  3. (npm start) builds the web app
+ *  3. (npm start) builds the web app, unless --no-build is passed (the
+ *     deploy service builds once at install time, not on every restart)
  *  4. starts the Express API and the Next.js web app, with prefixed logs
  *
  * Uses only Node built-ins so it works straight after a fresh clone.
@@ -16,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dev = process.argv.includes("--dev");
+const skipBuild = process.argv.includes("--no-build");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const run = (args, opts = {}) => spawnSync(npm, args, { cwd: root, stdio: "inherit", shell: process.platform === "win32", ...opts });
 
@@ -33,7 +35,7 @@ if (!fs.existsSync(path.join(root, "node_modules", "better-sqlite3"))) {
 const envPath = path.join(root, ".env");
 if (!fs.existsSync(envPath)) {
   fs.copyFileSync(path.join(root, ".env.example"), envPath);
-  console.log("› Created .env from .env.example. Add ANTHROPIC_API_KEY to it for AI-written answers.");
+  console.log("› Created .env from .env.example. Add GEMINI_API_KEY (or ANTHROPIC_API_KEY) to it for AI-written answers.");
 }
 const env = { ...process.env };
 for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
@@ -44,7 +46,7 @@ const apiPort = env.API_PORT || "4000";
 const webPort = env.WEB_PORT || "3000";
 env.API_PORT = apiPort;
 
-if (!dev) {
+if (!dev && !skipBuild) {
   console.log("› Building the web app…");
   if (run(["run", "build", "--workspace", "@papertrail/web"], { env: { ...env, NEXT_TELEMETRY_DISABLED: "1" } }).status !== 0) {
     process.exit(1);
@@ -98,7 +100,9 @@ process.on("SIGINT", () => shutdown(0));
 process.on("SIGTERM", () => shutdown(0));
 
 start("api", "36", ["run", dev ? "dev" : "start", "--workspace", "@papertrail/api"]);
-start("web", "35", ["exec", "--workspace", "@papertrail/web", "--", "next", dev ? "dev" : "start", "-p", webPort], {
+// WEB_HOST=127.0.0.1 keeps Next reachable only through a local HTTPS proxy (deploys).
+const hostArgs = env.WEB_HOST ? ["-H", env.WEB_HOST] : [];
+start("web", "35", ["exec", "--workspace", "@papertrail/web", "--", "next", dev ? "dev" : "start", "-p", webPort, ...hostArgs], {
   NEXT_TELEMETRY_DISABLED: "1",
 });
 setTimeout(() => {
