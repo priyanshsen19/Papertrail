@@ -1,0 +1,22 @@
+{
+  "name": "papertrail",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Chat with your documents: grounded, cited answers from your own PDFs.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=20.9"
+  },
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "dev": "node scripts/start.mjs --dev",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspace @papertrail/api",
+    "build": "npm run build --workspace @papertrail/web",
+    "samples": "npm run samples --workspace @papertrail/api",
+    "eval": "npm run eval --workspace @papertrail/api"
+  }
+}

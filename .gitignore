@@ -1,0 +1,20 @@
+node_modules/
+.next/
+out/
+dist/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Secrets: never commit real environment files
+.env
+.env.*
+!.env.example
+
+# Runtime data: uploaded files and the database
+data/
+apps/api/data/
+apps/api/test-data/
+
+.DS_Store
+*.log

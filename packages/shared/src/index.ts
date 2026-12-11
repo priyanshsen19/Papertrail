@@ -1,0 +1,128 @@
+/**
+ * Request/response contracts shared by the Express API and the Next.js web app.
+ * The API validates every request body with these schemas; the web app uses the
+ * inferred types so both sides agree on shapes at compile time.
+ */
+import { z } from "zod";
+
+// ---------------------------------------------------------------- auth
+
+export const credentialsSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Enter a valid email address.").max(254),
+  password: z
+    .string()
+    .min(8, "Password must be at least 8 characters.")
+    .max(200, "Password is too long."),
+});
+export type Credentials = z.infer<typeof credentialsSchema>;
+
+export interface User {
+  id: string;
+  email: string;
+}
+
+// ---------------------------------------------------------------- documents
+
+/**
+ * processing: the newest version is being extracted and indexed (not searchable yet)
+ * ready:      the newest version is searchable
+ * failed:     the newest version could not be processed (not searchable)
+ */
+export type DocumentStatus = "processing" | "ready" | "failed";
+
+export interface DocumentSummary {
+  id: string;
+  title: string;
+  status: DocumentStatus;
+  /** Version number of the newest upload, which is the only one ever searched. */
+  version: number;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  pageCount: number | null;
+  chunkCount: number;
+  /** Honest extraction caveats, e.g. pages with no extractable text. */
+  warnings: string[];
+  /** Human-readable reason when status is "failed". */
+  error: string | null;
+  /**
+   * When a replacement failed, the previous version is kept on disk (but NOT
+   * searched) so the user can restore it or delete the document.
+   */
+  previousVersion: { version: number; filename: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DocumentListResponse {
+  documents: DocumentSummary[];
+}
+
+// ---------------------------------------------------------------- chat
+
+export const askRequestSchema = z.object({
+  question: z
+    .string()
+    .trim()
+    .min(3, "Ask a slightly longer question.")
+    .max(2000, "Questions are limited to 2,000 characters."),
+  /** Optional: restrict the search to these documents (must belong to the caller). */
+  documentIds: z.array(z.string().uuid()).max(100).optional(),
+  /**
+   * Optional: up to 3 previous questions from this conversation, used only to
+   * turn a follow-up ("what about the second one?") into a standalone search.
+   * Previous answers are deliberately not sent back.
+   */
+  previousQuestions: z.array(z.string().trim().min(1).max(2000)).max(3).optional(),
+});
+export type AskRequest = z.infer<typeof askRequestSchema>;
+
+export interface Citation {
+  /** Label used inline in the answer, e.g. "S1". */
+  label: string;
+  documentId: string;
+  documentTitle: string;
+  version: number;
+  pageStart: number | null;
+  pageEnd: number | null;
+  section: string | null;
+  /** The exact sentence(s) the answer relies on, verified to occur in the passage. */
+  quote: string;
+  /** The full retrieved passage the quote came from. */
+  passage: string;
+  /** The passage contains text that looks like instructions to an AI. */
+  containsInstructionLikeText: boolean;
+}
+
+export type AnswerStatus = "answered" | "insufficient_evidence";
+
+export interface AskResponse {
+  status: AnswerStatus;
+  /** Plain text. May contain inline markers like [S1] that refer to citations. */
+  answer: string;
+  citations: Citation[];
+  /** Trust notes shown under the answer (e.g. citations that failed verification). */
+  notes: string[];
+  /** "llm": written by the model; "extractive": verbatim sentences, no model configured. */
+  mode: "llm" | "extractive";
+  /** How many ready documents were searched. */
+  searchedDocuments: number;
+}
+
+// ---------------------------------------------------------------- misc
+
+export interface ApiError {
+  error: {
+    code: string;
+    message: string;
+    /** Per-field validation messages, when the request body was invalid. */
+    fields?: Record<string, string>;
+  };
+}
+
+export interface HealthResponse {
+  ok: true;
+  mode: "llm" | "extractive";
+  maxUploadMb: number;
+  supportedTypes: string[];
+}
