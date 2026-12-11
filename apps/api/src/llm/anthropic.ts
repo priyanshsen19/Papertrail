@@ -1,0 +1,93 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import {
+  ANSWER_SYSTEM_PROMPT,
+  REWRITE_SYSTEM_PROMPT,
+  buildAnswerUserMessage,
+  buildRewriteUserMessage,
+} from "./prompt.ts";
+import { type AnswerModel, type ModelAnswer, ModelError, type PromptSource, type QueryRewrite } from "./types.ts";
+
+const AnswerSchema = z.object({
+  status: z.enum(["answered", "insufficient_evidence"]),
+  answer: z.string(),
+  citations: z.array(z.object({ source_id: z.string(), quote: z.string() })),
+});
+
+const RewriteSchema = z.object({
+  query: z.string(),
+  keywords: z.array(z.string()),
+});
+
+/** Claude via the Anthropic SDK, using structured outputs for both calls. */
+export class AnthropicModel implements AnswerModel {
+  readonly mode = "llm" as const;
+  private client: Anthropic;
+
+  constructor(
+    apiKey: string,
+    private readonly answerModel: string,
+    private readonly queryModel: string,
+  ) {
+    this.client = new Anthropic({ apiKey, maxRetries: 2, timeout: 90_000 });
+  }
+
+  async rewriteQuery(question: string, previousQuestions: string[]): Promise<QueryRewrite> {
+    const res = await this.client.beta.messages.parse({
+      model: this.queryModel,
+      max_tokens: 2000,
+      system: REWRITE_SYSTEM_PROMPT,
+      messages: [{ role: "user", content: buildRewriteUserMessage(question, previousQuestions) }],
+      output_config: { effort: "low", format: betaZodOutputFormat(RewriteSchema) },
+    });
+    if (res.stop_reason === "refusal" || !res.parsed_output) throw new ModelError("Query rewrite unavailable.");
+    return { query: res.parsed_output.query, keywords: res.parsed_output.keywords.slice(0, 10) };
+  }
+
+  async answer(question: string, sources: PromptSource[]): Promise<ModelAnswer> {
+    try {
+      const res = await this.client.beta.messages.parse({
+        model: this.answerModel,
+        max_tokens: 16000,
+        system: ANSWER_SYSTEM_PROMPT,
+        messages: [{ role: "user", content: buildAnswerUserMessage(question, sources) }],
+        output_config: { effort: "medium", format: betaZodOutputFormat(AnswerSchema) },
+        // If the model declines on policy grounds, let the API retry on its
+        // default fallback model instead of failing the request outright.
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+      });
+      if (res.stop_reason === "refusal") {
+        throw new ModelError("The model declined to answer this question.", 422);
+      }
+      if (res.stop_reason === "max_tokens" || !res.parsed_output) {
+        throw new ModelError("The model's answer was incomplete. Try a narrower question.");
+      }
+      return res.parsed_output;
+    } catch (err) {
+      throw toModelError(err);
+    }
+  }
+}
+
+function toModelError(err: unknown): ModelError {
+  if (err instanceof ModelError) return err;
+  if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
+    return new ModelError("The answer service rejected the server's API key. Check ANTHROPIC_API_KEY in .env.", 503);
+  }
+  if (err instanceof Anthropic.RateLimitError) {
+    return new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503);
+  }
+  if (err instanceof Anthropic.NotFoundError) {
+    return new ModelError("The configured model isn't available. Check ANTHROPIC_MODEL in .env.", 503);
+  }
+  if (err instanceof Anthropic.APIConnectionError) {
+    return new ModelError("Couldn't reach the answer service. Check the server's network connection and try again.", 503);
+  }
+  if (err instanceof Anthropic.APIError) {
+    return new ModelError("The answer service returned an error. Please try again.", 502);
+  }
+  console.error("[llm] unexpected error", err instanceof Error ? err.message : err);
+  return new ModelError("Something went wrong while writing the answer. Please try again.", 502);
+}
