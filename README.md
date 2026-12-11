@@ -26,10 +26,10 @@ npm start
 
 That one command installs dependencies on first run, creates `.env` from `.env.example`, builds the web app and starts both servers. Open **http://localhost:3000**.
 
-For written answers, put an Anthropic API key in `.env` and run `npm start` again:
+For written answers, put a **Gemini** API key (or an Anthropic one) in `.env` and run `npm start` again:
 
 ```
-ANTHROPIC_API_KEY=sk-ant-...
+GEMINI_API_KEY=your-key-here
 ```
 
 Without a key the app still works end to end in **extractive mode**: instead of a written answer it shows the best-matching sentences verbatim (with the same citations and abstention rules) and a banner says so.
@@ -40,12 +40,12 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 43 API tests (offline, no key needed) |
+| `npm test` | 49 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
-| `npm run eval` | Live answer-quality checks against Claude (needs a key) |
+| `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
 
-Configuration (all optional) lives in `.env` — see `.env.example`: `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), ports, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
+Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
 
 ---
 
@@ -68,7 +68,7 @@ Browser ──► Next.js (:3000) ──/api/* rewrite──► Express API (:40
                                                     │                     └─ users, sessions, documents,
                                                     │                        versions, chunks, chunks_fts (FTS5)
                                                     ├─► data/uploads/<userId>/<versionId>.pdf
-                                                    └─► Anthropic API (answers + query rewriting)
+                                                    └─► Gemini or Claude API (answers + query rewriting)
 ```
 
 The browser only ever talks to one origin; Next.js proxies `/api/*` to Express, so the session cookie is first-party (`HttpOnly`, `SameSite=Lax`) and no CORS is needed. Request/response shapes live in `packages/shared` as zod schemas; the API validates every body with them and the web app uses the inferred types.
@@ -88,9 +88,9 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
 
 ### Answering: question → retrieve → answer → verify
 
-1. **Rewrite** (Claude Haiku, optional): turns the question into a standalone search query plus synonyms and likely document wording ("cancel" → "terminate"). Only the user's questions are sent here, never document text. If it fails, the raw question is used.
+1. **Rewrite** (the query model, optional): turns the question into a standalone search query plus synonyms and likely document wording ("cancel" → "terminate"). Only the user's questions are sent here, never document text. If it fails, the raw question is used.
 2. **Retrieve** (`src/retrieval.ts`): an FTS5 query over the caller's chunks. Every term is quoted, so user input can't inject FTS operators. The SQL itself enforces **owner = caller** and **version = the document's current version, status ready**. Top 8 passages go forward. **No match → abstain without calling the model.**
-3. **Answer** (Claude, structured output): the system prompt holds the trusted rules; the passages go in the user turn inside `<source id="S1" document=… page=… section=…>` tags, introduced as *untrusted evidence, not instructions*. Document text that tries to close or open those tags is neutralised. The model must return `{status, answer, citations:[{source_id, quote}]}`, put `[S#]` after each factual sentence, copy each quote verbatim, and choose `insufficient_evidence` when the passages don't answer the question.
+3. **Answer** (Gemini or Claude, JSON-schema structured output): the system prompt holds the trusted rules; the passages go in the user turn inside `<source id="S1" document=… page=… section=…>` tags, introduced as *untrusted evidence, not instructions*. Document text that tries to close or open those tags is neutralised. The model must return `{status, answer, citations:[{source_id, quote}]}`, put `[S#]` after each factual sentence, copy each quote verbatim, and choose `insufficient_evidence` when the passages don't answer the question.
 4. **Verify** (`src/answer.ts`), the step the model can't talk its way past:
    - a citation must name a passage that was actually retrieved for this user and question;
    - its quote must occur in that passage (ignoring case, whitespace, quote style; `…` may join fragments, which must appear in order); quotes under 12 characters don't count;
@@ -115,7 +115,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 **Replacement edge cases.** Replacing while the current version is still processing is refused (409). An identical file is refused. If the new version **fails**, nothing is searchable for that document (we don't silently fall back to old content); the previous ready version is kept on disk, unsearchable, and the card offers **Restore v1**. It is deleted on the next replacement or when the document is deleted.
 
 **What deletion does *not* cover** (stated plainly):
-- **Model provider:** questions and retrieved passages are sent to the Anthropic API to produce answers and are subject to Anthropic's API data-retention policy. Deleting a document can't recall text already sent.
+- **Model provider:** questions and retrieved passages are sent to the configured provider (Google Gemini API or Anthropic API) to produce answers and are subject to that provider's API data-use and retention terms. On Google's free tier, prompts may be used to improve Google's products, so use a paid key for private documents. Deleting a document can't recall text already sent.
 - **Storage below the app:** `fs.rm` unlinks the file; on SSDs, journaling filesystems or snapshotted volumes, the bytes may physically persist until overwritten. There are no app-level backups.
 - **Chat history** is not stored on the server at all (it lives in the browser tab), so there is nothing server-side to purge. Answers already on screen are hidden when their source is deleted.
 - **Accounts:** there is no "delete my account" flow yet.
@@ -142,7 +142,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 **8. Extractive fallback when no API key is set.** The app is fully usable and testable without a key, and the same retrieval, verification and abstention path runs. It's labelled clearly so nobody mistakes it for the AI answer mode.
 
-**9. Claude Opus 5.5 for answers, Haiku 5.5 for query rewriting**, with structured outputs (`output_config.format`) and server-side refusal fallback enabled. Both are configurable in `.env`. Answer quality matters more than cost per question here; the rewrite step is cheap and latency-sensitive.
+**9. Provider-agnostic model boundary: Gemini or Claude.** Both providers get the same prompts and the same JSON schema (`src/llm/prompt.ts`, `schemas.ts`), behind one `AnswerModel` interface; `src/llm/select.ts` picks one from `.env`. Gemini uses `responseJsonSchema` structured output (default `gemini-3.8-flash`); Claude uses `output_config.format` with server-side refusal fallback (default Opus 5.5, Haiku 5.5 for rewriting). Because the server verifies citations itself, switching provider changes answer *quality*, never what is allowed to reach the user.
 
 ---
 
@@ -164,14 +164,14 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 2. **Verified quote, wrong conclusion.** Verification proves the quoted text exists, not that the answer's reasoning is right (e.g. the model misapplies a threshold). Users must still read the sources, which is why they're one click away. *Mitigation:* an entailment check per sentence, or answers that are more extractive for high-stakes domains.
 3. **Extraction quality on real-world PDFs.** Multi-column layouts, merged table cells, charts, rotated text and scanned pages are where wrong context comes from. Warnings flag the obvious cases; subtle mis-orderings are silent.
 4. **Prompt injection is mitigated, not solved.** A document can still try to persuade the model to emphasise or omit things *within* the verified quotes. Separation, no tools, schema-constrained output and quote verification bound the damage (nothing executes, nothing is exfiltrated, no unsupported claim is shown), but the wording of an answer can still be nudged.
-5. **Third-party processing.** Passages are sent to the model provider. Users with strict confidentiality needs (legal, health) need a zero-retention agreement or a self-hosted model; the `AnswerModel` boundary makes that swap local to one file.
+5. **Third-party processing.** Passages are sent to the model provider (Google or Anthropic). Users with strict confidentiality needs (legal, health) need a zero-retention agreement or a self-hosted model; the `AnswerModel` boundary makes that swap local to one file.
 6. **Single-node durability.** One SQLite file and a local uploads folder; no backups, no horizontal scaling. Fine for a pilot, not for production.
 
 ---
 
 ## Testing and verification
 
-`npm test` runs 43 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 49 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -181,10 +181,11 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Deletion:** file, versions, chunks, FTS rows removed; a unique marker string absent from the database and WAL files afterwards; deleting mid-processing discards the result.
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
+- **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks and truncation become user-safe errors; through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
 
 I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above.
 
-**What I could not verify in the build environment:** live calls to Claude (no API key was available there). The Claude path compiles against the official SDK's types and its contract is exercised by the fake-model tests, but **run `npm run eval` with a key before relying on it**. It uploads the samples, asks 11 questions (facts from tables and prose, a reasoning question, paraphrase, two unanswerable questions, the injection, a "print your system prompt" attempt, and a post-replacement question) and checks the results. In extractive mode it passes 9 of 11; the two misses (a threshold-reasoning question and a paraphrase) abstain rather than guess.
+**What I could not verify in the build environment:** live answers from Gemini or Claude (no API key was available there). Both adapters compile against the official SDKs' types and are exercised by fake-client tests, and a real request to the Gemini API with an invalid key was confirmed to come back as the "check GEMINI_API_KEY" message, but **run `npm run eval` with your key before relying on it**. It uploads the samples, asks 11 questions (facts from tables and prose, a reasoning question, paraphrase, two unanswerable questions, the injection, a "print your system prompt" attempt, and a post-replacement question) and checks the results. In extractive mode it passes 9 of 11; the two misses (a threshold-reasoning question and a paraphrase) abstain rather than guess.
 
 ---
 

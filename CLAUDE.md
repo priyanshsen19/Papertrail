@@ -8,7 +8,8 @@ Read `README.md` for the product and architecture; this file is how to work on i
 
 - TypeScript everywhere. npm workspaces.
 - `apps/api` — Express 5 API (run with `tsx`, no build step). SQLite via better-sqlite3,
-  FTS5 for retrieval, pdf.js for extraction, Anthropic SDK for answers.
+  FTS5 for retrieval, pdf.js for extraction, Gemini (`@google/genai`) or Claude
+  (`@anthropic-ai/sdk`) for answers, chosen by `src/llm/select.ts`.
 - `apps/web` — Next.js (App Router) + Tailwind v4. Client components call `/api/*`,
   which Next rewrites to the Express server (same origin, no CORS).
 - `packages/shared` — zod schemas + types for every request/response. The API validates
@@ -21,7 +22,7 @@ Read `README.md` for the product and architecture; this file is how to work on i
 - `npm test` — API test suite (vitest + supertest, offline, no API key needed)
 - `npm run typecheck` — all workspaces
 - `npm run samples` — regenerate `samples/*.pdf`
-- `npm run eval` — live answer-quality checks against Claude (needs `ANTHROPIC_API_KEY`)
+- `npm run eval` — live answer-quality checks against the configured model (needs `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`)
 
 Run `npm test` and `npm run typecheck` after every change. Never claim they pass without running them.
 
@@ -53,7 +54,8 @@ Run `npm test` and `npm run typecheck` after every change. Never claim they pass
 - Prefer small modules with a header comment explaining *why*. No speculative abstractions.
 - User-facing errors are `HttpError` with a message a non-technical user can act on.
 - Model access stays behind `AnswerModel` (`src/llm/types.ts`). Provider code must not leak
-  into routes.
+  into routes. Every provider uses the same prompts (`prompt.ts`) and output schema
+  (`schemas.ts`) and must have offline tests with a fake client (see `test/gemini.test.ts`).
 - New behaviour needs a test. Trust properties (isolation, replacement, deletion,
   verification) need an end-to-end test through the HTTP API.
 - When unsure whether something is supported by the evidence, abstain.

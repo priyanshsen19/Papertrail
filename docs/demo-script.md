@@ -1,6 +1,6 @@
 # Demo script (~4–5 minutes)
 
-Setup: `ANTHROPIC_API_KEY` set in `.env`, `rm -rf data` for a clean slate, `npm start`, browser at http://localhost:3000. Sample files are in `samples/`.
+Setup: `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`) set in `.env`, `rm -rf data` for a clean slate, `npm start`, browser at http://localhost:3000. Sample files are in `samples/`.
 
 ## 1. Sign up (15s)
 - Create an account. (Optional: try a 5-character password first to show inline validation.)
