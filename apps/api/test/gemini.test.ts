@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ApiError } from "@google/genai";
 import type { AskResponse } from "@papertrail/shared";
+import { quoteOccursIn } from "../src/answer.ts";
 import { answerCache } from "../src/answerCache.ts";
 import { type GeminiClient, GeminiModel, quotaInfo } from "../src/llm/gemini.ts";
 import { ModelError } from "../src/llm/types.ts";
@@ -139,16 +141,20 @@ describe("Gemini that never responds", () => {
     expect(signals[0]!.aborted).toBe(true);
   });
 
-  it("returns a 504 with that message through the API instead of a dropped connection", async () => {
+  it("answers from the documents without the model, saying why, instead of a dropped connection", async () => {
     const { client } = hanging();
     const ctx = makeTestApp(new GeminiModel("k", "m", "m", client, fast));
     try {
       const { agent } = await signUp(ctx.app);
       await uploadAndWait(ctx, agent, await travelPolicy(1), "policy.pdf");
-      // The rewrite times out too and falls back to the raw question; the answer then times out.
+      // The rewrite times out too and falls back to the raw question; the answer then
+      // times out, and the offline fallback quotes the matching row instead.
       const res = await agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" });
-      expect(res.status).toBe(504);
-      expect(res.body.error.message).toMatch(/took too long/);
+      expect(res.status).toBe(200);
+      const body = res.body as AskResponse;
+      expect(body.fallback).toMatch(/took too long/);
+      expect(body.mode).toBe("extractive");
+      expect(body.citations.length).toBeGreaterThan(0);
     } finally {
       ctx.cleanup();
     }
@@ -276,5 +282,76 @@ describe("Gemini HTTP attempts", () => {
     expect(attempts.map((l) => /status=(\S+)/.exec(l)![1])).toEqual(["503", "503", "200"]);
     expect(attempts[0]).toContain("model=query-model");
     expect(lines.join("\n")).not.toMatch(/SECRETKEY123|127\.0\.0\.1/);
+  });
+});
+
+describe("Offline fallback when Gemini can't answer", () => {
+  const DAILY = 'quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" retryDelay: "50028s"';
+  let answerCalls = 0;
+  let failure: () => never = () => {
+    throw new ApiError({ status: 429, message: DAILY });
+  };
+  const { client } = fakeClient((p) => {
+    if (JSON.stringify(p.config.responseJsonSchema).includes("keywords")) return json({ query: "q", keywords: [] });
+    answerCalls++;
+    return failure();
+  });
+  const ctx = makeTestApp(new GeminiModel("k", "m", "m", client));
+  let alice: Awaited<ReturnType<typeof signUp>>;
+  let bob: Awaited<ReturnType<typeof signUp>>;
+  beforeAll(async () => {
+    alice = await signUp(ctx.app);
+    bob = await signUp(ctx.app);
+    await uploadAndWait(ctx, alice.agent, await travelPolicy(1), "travel-policy.pdf");
+    await uploadAndWait(ctx, bob.agent, new TextEncoder().encode("# Hotel rules\n\nBOBSECRET hotel caps per night in London are private.\n"), "hotel.md");
+  });
+  afterAll(() => ctx.cleanup());
+  beforeEach(() => answerCache.clear());
+
+  it("quotes matching sentences when the daily limit is used up, says so, and stops calling Google", async () => {
+    const res = (await alice.agent.post("/api/chat/ask").send({ question: "What is the hotel cap per night in London?" })).body as AskResponse;
+    expect(res.fallback).toMatch(/daily limit.*about 14 hours/);
+    expect(res.mode).toBe("extractive");
+    expect(res.status).toBe("answered");
+    expect(res.citations.length).toBeGreaterThan(0);
+    for (const c of res.citations) expect(quoteOccursIn(c.quote, c.passage)).toBe(true);
+    expect(JSON.stringify(res)).not.toContain("BOBSECRET");
+
+    // Google said "tomorrow": the next question doesn't wait to be refused again, and isn't cached.
+    const before = answerCalls;
+    const again = (await alice.agent.post("/api/chat/ask").send({ question: "What is the hotel cap per night in London?" })).body as AskResponse;
+    expect(answerCalls).toBe(before);
+    expect(again.fallback).toMatch(/daily limit/);
+    expect(again.cached).toBe(false);
+  });
+
+  it("falls back to related passages, grouped by best-matching document, when no sentence clearly answers", async () => {
+    const res = (await alice.agent.post("/api/chat/ask").send({ question: "Northwind overview" })).body as AskResponse;
+    expect(res.fallback).not.toBeNull();
+    expect(res.status).toBe("insufficient_evidence");
+    expect(res.answer).toMatch(/best match the question/);
+    expect(res.citations.length).toBeGreaterThan(0);
+    for (const c of res.citations) {
+      expect(c.documentTitle).toMatch(/travel/i);
+      expect(quoteOccursIn(c.quote, c.passage)).toBe(true);
+    }
+    expect(JSON.stringify(res)).not.toContain("BOBSECRET");
+  });
+});
+
+describe("Offline fallback limits", () => {
+  it("doesn't override a model that declined to answer", async () => {
+    const { client } = fakeClient((p) =>
+      JSON.stringify(p.config.responseJsonSchema).includes("keywords") ? json({ query: "q", keywords: [] }) : { text: "", candidates: [{ finishReason: "SAFETY" }] },
+    );
+    const ctx = makeTestApp(new GeminiModel("k", "m", "m", client));
+    try {
+      const { agent } = await signUp(ctx.app);
+      await uploadAndWait(ctx, agent, await travelPolicy(1), "policy.pdf");
+      const res = await agent.post("/api/chat/ask").send({ question: "What is the hotel cap per night in London?" });
+      expect(res.status).toBe(422);
+    } finally {
+      ctx.cleanup();
+    }
   });
 });

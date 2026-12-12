@@ -16,6 +16,7 @@ import { answerCache } from "./answerCache.ts";
 import type { DB } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { type AnswerModel, ModelError, type ModelAnswer, type PromptSource } from "./llm/types.ts";
+import { offlineAnswer } from "./fallback.ts";
 import { secondsSince } from "./log.ts";
 import { type RetrievedChunk, buildFtsQuery, countSearchable, retrieveContext, searchableVersionIds } from "./retrieval.ts";
 import { normalizeForMatch } from "./textutil.ts";
@@ -39,6 +40,8 @@ export interface AskTrace {
   answer?: string;
   citations?: number;
   dropped?: number;
+  /** The model failed and the offline fallback answered: quoted sentences or related passages. */
+  fallback?: "extractive" | "related";
 }
 
 function outcome(err: unknown): string {
@@ -53,7 +56,7 @@ export async function answerQuestion(
   req: AskRequest,
   trace: AskTrace = {},
 ): Promise<AskResponse> {
-  const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false };
+  const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false, fallback: null };
 
   // Scope check: every requested document must belong to the caller.
   let documentIds: string[] | undefined;
@@ -95,9 +98,10 @@ export async function answerQuestion(
     return { ...hit, cached: true };
   }
   const { response, rewriteOk } = await retrieveAndAnswer(db, model, userId, req, documentIds, ready, trace);
-  // An answer produced without the rewrite step (it failed or timed out) is a
-  // degraded one: don't let it stand in for a proper answer for the next hour.
-  if (rewriteOk) {
+  // An answer produced without the rewrite step (it failed or timed out), or by
+  // the offline fallback, is a degraded one: don't let it stand in for a proper
+  // answer for the next hour.
+  if (rewriteOk && !response.fallback) {
     answerCache.set(cacheKey, userId, response);
     trace.cache = "miss";
   } else {
@@ -115,7 +119,7 @@ async function retrieveAndAnswer(
   ready: number,
   trace: AskTrace,
 ): Promise<{ response: AskResponse; rewriteOk: boolean }> {
-  const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false };
+  const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false, fallback: null };
 
   // Optional: let the model turn follow-ups into standalone searches and add synonyms.
   let keywords: string[] = [];
@@ -163,18 +167,29 @@ async function retrieveAndAnswer(
   }));
   started = Date.now();
   let raw: ModelAnswer;
+  let fallback: string | null = null;
   try {
     raw = await model.answer(standalone === req.question ? req.question : `${req.question}\n(Interpreted as: ${standalone})`, sources);
+    trace.answer = `ok/${secondsSince(started)}`;
   } catch (err) {
     trace.answer = `${outcome(err)}/${secondsSince(started)}`;
-    throw err;
+    // The model is unavailable (quota, timeout, outage, broken output): rather
+    // than an error, show what matches in the documents, verbatim, without a
+    // model. A model that declined to answer (422) is not overridden.
+    if (!(err instanceof ModelError) || err.status < 500 || model.mode !== "llm") throw err;
+    const offline = await offlineAnswer(req.question, sources, chunks);
+    raw = offline.raw;
+    trace.fallback = offline.kind;
+    fallback = err.message;
   }
-  trace.answer = `ok/${secondsSince(started)}`;
   const check = { rejected: 0 };
   const verified = verifyAnswer(raw, chunks, check);
   trace.citations = verified.citations.length;
   trace.dropped = check.rejected;
-  return { rewriteOk, response: { ...verified, mode: model.mode, searchedDocuments: ready, cached: false } };
+  return {
+    rewriteOk,
+    response: { ...verified, mode: fallback ? "extractive" : model.mode, searchedDocuments: ready, cached: false, fallback },
+  };
 }
 
 /** Does `quote` occur in `passage`? Fragments joined by "…" / "..." must each occur, in order. */
@@ -204,7 +219,7 @@ export function verifyAnswer(
   raw: ModelAnswer,
   chunks: RetrievedChunk[],
   check: { rejected: number } = { rejected: 0 },
-): Omit<AskResponse, "mode" | "searchedDocuments" | "cached"> {
+): Omit<AskResponse, "mode" | "searchedDocuments" | "cached" | "fallback"> {
   const byLabel = new Map(chunks.map((c, i) => [`S${i + 1}`, c]));
   const citations = new Map<string, Citation>();
   let rejected = 0;

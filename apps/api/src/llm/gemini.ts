@@ -43,6 +43,8 @@ export class GeminiModel implements AnswerModel {
   /** Thinking levels this model rejected; not sent again. */
   private rejectedLevels = new Set<ThinkingLevel>();
   private rateLimitedUntil = 0;
+  /** Google said the daily quota is used up: until then, calls fail at once instead of waiting to be refused. */
+  private dailyLimit: { until: number; error: ModelError } | null = null;
 
   constructor(
     apiKey: string,
@@ -63,7 +65,19 @@ export class GeminiModel implements AnswerModel {
       (new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 3, maxDelay: 4 }, fetch: loggedFetch } }) as unknown as GeminiClient);
   }
 
+  /** Throws the daily-limit error without calling Google while that limit is known to be used up. */
+  private checkDailyLimit(model: string, phase: string): void {
+    if (!this.dailyLimit) return;
+    if (Date.now() >= this.dailyLimit.until) {
+      this.dailyLimit = null;
+      return;
+    }
+    logEvent("llm", { provider: "gemini", model, phase, time: "0.0s", outcome: "skipped", reason: "daily-limit" });
+    throw this.dailyLimit.error;
+  }
+
   async rewriteQuery(question: string, previousQuestions: string[]): Promise<QueryRewrite> {
+    this.checkDailyLimit(this.queryModel, "rewrite");
     // Rate-limited recently: the rewrite is optional (retrieval falls back to the
     // raw question), so leave the remaining quota for the answer itself.
     if (Date.now() < this.rateLimitedUntil) {
@@ -75,6 +89,7 @@ export class GeminiModel implements AnswerModel {
   }
 
   async answer(question: string, sources: PromptSource[]): Promise<ModelAnswer> {
+    this.checkDailyLimit(this.answerModel, "answer");
     return this.generate(this.answerModel, ANSWER_SYSTEM_PROMPT, buildAnswerUserMessage(question, sources), ANSWER_JSON_SCHEMA, AnswerSchema, 16000, this.timeouts.answerMs);
   }
 
@@ -128,8 +143,16 @@ export class GeminiModel implements AnswerModel {
       }
     } catch (err) {
       const e = toModelError(err);
-      const quota = err instanceof ApiError && err.status === 429 ? quotaInfo(err.message) : {};
-      if (err instanceof ApiError && err.status === 429) this.rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+      const quota: { quota?: string; retry?: string } = err instanceof ApiError && err.status === 429 ? quotaInfo(err.message) : {};
+      if (err instanceof ApiError && err.status === 429) {
+        this.rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+        // Daily quotas are per model; the rewrite and answer may use different ones,
+        // so only a used-up answer model's quota stops both calls.
+        if (quota.quota === "per-day" && quota.retry && model === this.answerModel) {
+          const seconds = Math.min(parseInt(quota.retry, 10), 24 * 3600);
+          this.dailyLimit = { until: Date.now() + seconds * 1000, error: e };
+        }
+      }
       logEvent("llm", { provider: "gemini", model, phase, time: secondsSince(started), outcome: e.status === 504 ? "timeout" : `error-${e.status}`, reason: errorKind(err), ...quota });
       throw e;
     }
@@ -224,7 +247,7 @@ function toModelError(err: unknown): ModelError {
       if (quota === "per-day") {
         const hours = retry ? Math.max(1, Math.round(parseInt(retry, 10) / 3600)) : null;
         return new ModelError(
-          `The answer service's daily limit for this app has been used up${hours ? `; it resets in about ${hours} hour${hours === 1 ? "" : "s"}` : " for today"}. Questions can't be answered until then.`,
+          `The answer service's daily limit for this app has been used up${hours ? `; it resets in about ${hours} hour${hours === 1 ? "" : "s"}` : " for today"}.`,
           503,
         );
       }

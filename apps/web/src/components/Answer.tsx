@@ -169,9 +169,22 @@ export function AnswerView({ response, docsById }: { response: AskResponse; docs
     );
   }
 
+  const related = insufficient && response.fallback !== null && response.citations.length > 0;
+
   return (
     <div>
-      {insufficient ? (
+      {response.fallback && (
+        <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <p className="font-semibold">The AI couldn’t answer this right now.</p>
+          <p className="mt-1">{response.fallback}</p>
+          <p className="mt-1 text-amber-900">
+            Below is what matches your question in your documents, quoted exactly. Nothing here was written by AI.
+          </p>
+        </div>
+      )}
+      {related ? (
+        <p className="whitespace-pre-wrap text-[0.95rem] leading-relaxed text-stone-900">{response.answer}</p>
+      ) : insufficient ? (
         <div className="rounded-lg border border-stone-300 bg-stone-100 p-3">
           <p className="text-sm font-semibold text-stone-800">I couldn’t find enough evidence to answer this.</p>
           <p className="mt-1 text-sm text-stone-700">{response.answer}</p>
@@ -180,7 +193,9 @@ export function AnswerView({ response, docsById }: { response: AskResponse; docs
         <div className="text-[0.95rem] text-stone-900">
           {response.mode === "extractive" && (
             <p className="mb-2 text-xs font-medium text-stone-500">
-              Closest matching passages (quoted verbatim — no AI model is configured):
+              {response.fallback
+                ? "Closest matching sentences (quoted verbatim):"
+                : "Closest matching passages (quoted verbatim — no AI model is configured):"}
             </p>
           )}
           <AnswerText text={response.answer} onCite={cite} />
@@ -200,7 +215,7 @@ export function AnswerView({ response, docsById }: { response: AskResponse; docs
       {response.citations.length > 0 && (
         <div className="mt-4">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-            {insufficient ? "Related passages (not enough to answer)" : "Sources"}
+            {related ? "Matching passages" : insufficient ? "Related passages (not enough to answer)" : "Sources"}
           </h4>
           <ul className="mt-2 space-y-2">
             {response.citations.map((c) => (

@@ -45,7 +45,9 @@ Run `npm test` and `npm run typecheck` after every change. Never claim they pass
    give the model tools, never render model output as HTML/Markdown.
 5. **Citations are verified, not trusted.** `verifyAnswer` drops any citation whose quote
    is not in a retrieved passage; an "answered" response with no verified citation becomes
-   an abstention. Do not weaken this to make an answer show up.
+   an abstention. Do not weaken this to make an answer show up. The offline fallback
+   (`src/fallback.ts`, used when the model is unavailable) quotes passages verbatim and
+   goes through the same verification; it is never cached.
 6. **Be honest about extraction.** Pages without text, garbled text, truncation and
    failures surface as `warnings` or `error`. Never mark partial extraction as complete.
 7. **No secrets in the repo.** Keys live in `.env` (gitignored). `.env.example` has

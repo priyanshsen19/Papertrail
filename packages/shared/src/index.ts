@@ -103,8 +103,14 @@ export interface AskResponse {
   citations: Citation[];
   /** Trust notes shown under the answer (e.g. citations that failed verification). */
   notes: string[];
-  /** "llm": written by the model; "extractive": verbatim sentences, no model configured. */
+  /** "llm": written by the model; "extractive": verbatim sentences, no model involved. */
   mode: "llm" | "extractive";
+  /**
+   * Set when the model couldn't answer (rate limit, daily limit, timeout, outage)
+   * and the response comes from the offline fallback instead: the reason, in
+   * words a user can act on. null for a normal response.
+   */
+  fallback: string | null;
   /** How many ready documents were searched. */
   searchedDocuments: number;
   /** Served from the answer cache: same question, same document versions, asked recently. */

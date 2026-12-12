@@ -82,14 +82,16 @@ describe("answer cache", () => {
     expect(JSON.stringify(res.body)).not.toContain("$320");
   });
 
-  it("doesn't cache failures", async () => {
+  it("doesn't cache a fallback given while the model was unavailable", async () => {
     model.failNext = true;
     const failed = await ask(alice.agent, "How many days do I have to submit expenses?");
-    expect(failed.status).toBe(503);
+    expect(failed.status).toBe(200);
+    expect(failed.body.fallback).toBeTruthy();
     const calls = model.answers;
     const retried = await ask(alice.agent, "How many days do I have to submit expenses?");
     expect(retried.status).toBe(200);
     expect(retried.body.cached).toBe(false);
+    expect(retried.body.fallback).toBeNull();
     expect(model.answers).toBe(calls + 1);
   });
 

@@ -4,7 +4,7 @@ Upload your documents, ask questions in plain language, and get answers that com
 
 Built for the ViralLens take-home ("Chat With Your Documents"). TypeScript throughout: Next.js + Tailwind frontend, Express API.
 
-- [Quick start](#quick-start)
+- [Live demo](#live-demo) · [Quick start](#quick-start)
 - [What you can do](#what-you-can-do)
 - [How it works](#how-it-works)
 - [Trust guarantees, exactly](#trust-guarantees-exactly)
@@ -13,6 +13,23 @@ Built for the ViralLens take-home ("Chat With Your Documents"). TypeScript throu
 - [Biggest risks](#biggest-risks)
 - [Testing and verification](#testing-and-verification)
 - [AI setup](#ai-setup) · [Demo](#demo)
+
+---
+
+## Live demo
+
+**https://property-chowder-tiptop.ngrok-free.dev**
+
+- **Hosting:** it runs on my own laptop, behind an ngrok tunnel. I couldn't get a free cloud host that fits this app (see [Deploying](#deploying)). It's online while the laptop is on; if it's down, [Quick start](#quick-start) runs the same app locally with one command.
+- **First visit:** ngrok's free plan shows a one-time "You are about to visit…" page. Click **Visit Site**.
+- **Accounts:** sign up with any email and password (no email is sent). Everything you upload is visible only to your account.
+- **When the AI is unavailable:** the app uses Gemini's free tier, so it can hit a rate limit or the daily quota. Questions still get a response: a notice saying why the AI couldn't answer, plus the passages that match the question, quoted exactly from your documents ([offline fallback](#answering-question--retrieve--answer--verify)).
+
+To serve it the same way from your own machine, keep `npm start` running, then:
+
+```bash
+ngrok http http://localhost:3000 --url https://<your-static-domain>.ngrok-free.dev
+```
 
 ---
 
@@ -40,7 +57,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 77 API tests (offline, no key needed) |
+| `npm test` | 83 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -63,6 +80,8 @@ Papertrail needs **one long-running server** (SQLite, uploaded files and a backg
 
 - **Hugging Face Spaces (free, no card)**: [deploy/huggingface/](deploy/huggingface/) holds a Docker Space (a `Dockerfile` that clones this repo, plus the Space's `README.md`). Set `GEMINI_API_KEY` as a Space secret. The free tier has no persistent disk, so **accounts and documents reset whenever the Space restarts**; [.github/workflows/keep-alive.yml](.github/workflows/keep-alive.yml) pings it every 6 hours so it doesn't sleep. Fine for a review window, not for real use.
 - **Any Ubuntu VM (data persists)**: [deploy/oracle/README.md](deploy/oracle/README.md): one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. Written for Oracle's Always Free VM; works the same on AWS, Google Cloud or Azure.
+
+- **Your own machine + a tunnel (what the live demo uses)**: `npm start`, then `ngrok http http://localhost:3000 --url <your static ngrok domain>` (or `cloudflared tunnel --url http://localhost:3000` for a temporary URL). Data stays on your disk; the app is up while the machine is.
 
 Behind a hosting proxy, set `TRUST_PROXY` so rate limits see each visitor's IP (the Space sets `loopback, uniquelocal`).
 
@@ -116,6 +135,12 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
    - its quote must occur in that passage (ignoring case, whitespace, quote style; `…` may join fragments, which must appear in order); quotes under 12 characters don't count;
    - failed citations are dropped and their `[S#]` markers removed, with a visible note;
    - **an "answered" response with no verified citation is withheld** and becomes "I found related passages, but couldn't verify an answer against them."
+
+**Offline fallback** (`src/fallback.ts`): if the model can't answer because the service is unavailable (rate limit, used-up daily quota, time limit, outage or broken output), the question doesn't fail. The response says why, in words the user can act on, and then:
+- if a few sentences clearly match the question, they're quoted verbatim, as in extractive mode;
+- otherwise it lists the documents that best match the question, where a question word in a document's title counts extra, and shows their matching passages. These are labelled as matches, not as an answer.
+
+No model is involved and nothing is in our own words. Every quote still goes through `verifyAnswer`, the passages come from the same scoped retrieval, and fallback responses are never cached. When Google says the daily quota is used up, the app stops calling Gemini until the reset, so questions don't wait to be refused. A model that *declined* to answer is not overridden.
 
 Answers are rendered as plain text, never Markdown or HTML, so a document can't make the UI load an image or link that leaks data.
 
@@ -193,7 +218,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 77 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 83 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
