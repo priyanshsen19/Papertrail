@@ -222,6 +222,17 @@ describe("Gemini rate limits", () => {
     expect(calls.map((c) => c.model)).toEqual(["query-model", "answer-model"]);
   });
 
+  it("says when a daily limit is used up instead of 'wait a moment'", async () => {
+    const { ApiError } = await import("@google/genai");
+    const { client } = fakeClient(() => {
+      throw new ApiError({ status: 429, message: 'quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" retryDelay: "50028s"' });
+    });
+    await expect(new GeminiModel("k", "m", "m", client).answer("q", [])).rejects.toMatchObject({
+      status: 503,
+      message: expect.stringMatching(/daily limit.*about 14 hours/),
+    });
+  });
+
   it("reads only the quota kind and retry delay from a 429 message", () => {
     expect(quotaInfo('quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" ... retryDelay: "39.5s"')).toEqual({ quota: "per-day", retry: "40s" });
     expect(quotaInfo("GenerateRequestsPerMinutePerProjectPerModel-FreeTier")).toEqual({ quota: "per-minute" });

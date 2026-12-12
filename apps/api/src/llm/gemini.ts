@@ -197,7 +197,17 @@ function toModelError(err: unknown): ModelError {
       return new ModelError("The answer service rejected the server's API key. Check GEMINI_API_KEY in .env.", 503);
     }
     if (err.status === 404) return new ModelError("The configured model isn't available. Check GEMINI_MODEL in .env.", 503);
-    if (err.status === 429) return new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503);
+    if (err.status === 429) {
+      const { quota, retry } = quotaInfo(err.message);
+      if (quota === "per-day") {
+        const hours = retry ? Math.max(1, Math.round(parseInt(retry, 10) / 3600)) : null;
+        return new ModelError(
+          `The answer service's daily limit for this app has been used up${hours ? `; it resets in about ${hours} hour${hours === 1 ? "" : "s"}` : " for today"}. Questions can't be answered until then.`,
+          503,
+        );
+      }
+      return new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503);
+    }
     return new ModelError("The answer service returned an error. Please try again.", 502);
   }
   if (err instanceof TypeError) {
