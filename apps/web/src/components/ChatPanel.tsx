@@ -19,6 +19,7 @@ const EXAMPLES = [
   "What are the termination conditions?",
   "Summarise the pricing table.",
   "Who has to approve this, and above what amount?",
+  'Find "termination for convenience"',
 ];
 
 export function ChatPanel({
@@ -241,7 +242,7 @@ export function ChatPanel({
             </button>
           </div>
           <p className="mt-1.5 hidden text-center text-[11px] text-stone-400 sm:block">
-            Enter to send · Shift+Enter for a new line · Every quote is checked against your documents
+            Enter to send · Shift+Enter for a new line · Put exact text in &quot;quotes&quot; to find where it appears, instantly
           </p>
         </div>
       </form>

@@ -219,6 +219,9 @@ export function AnswerView({ response, docsById }: { response: AskResponse; docs
         </div>
       ) : (
         <div className="text-[0.975rem] text-stone-900">
+          {response.mode === "search" && (
+            <p className="mb-2 text-xs font-medium text-stone-500">Exact text search, no AI needed. Open a source to see it in place:</p>
+          )}
           {response.mode === "extractive" && (
             <p className="mb-2 text-xs font-medium text-stone-500">
               {response.fallback

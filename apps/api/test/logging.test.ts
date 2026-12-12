@@ -27,7 +27,7 @@ describe("operational logs", () => {
   it("records each step of a question with timings and counts", () => {
     const asks = lines.filter((l) => l.startsWith("ask "));
     expect(asks).toHaveLength(2);
-    for (const key of ["http=200", "status=answered", "total=", "rewrite=ok/", "retrieve=", "passages=", "chars=", "answer=ok/", "citations="]) {
+    for (const key of ["http=200", "status=answered", "total=", "rewrite=skipped", "retrieve=", "passages=", "chars=", "answer=ok/", "citations="]) {
       expect(asks[0]).toContain(key);
     }
     expect(asks[0]).toContain("cache=miss");

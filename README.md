@@ -59,7 +59,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 118 API tests (offline, no key needed) |
+| `npm test` | 126 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run reset-link -- <email>` | Print a one-time password-reset link for an account (operator fallback) |
@@ -75,7 +75,7 @@ The API logs one line per event as `event key=value …`: only ids, counts, dura
 ask id=sm3e5k user=4617b8f2 http=200 status=answered total=14.2s documents=14 rewrite=ok/1.8s retrieve=0.0s candidates=30 expanded=2 passages=14 chars=12216 answer=ok/12.3s citations=6 dropped=0 cache=miss
 ```
 
-`rewrite=timeout/12.0s` means search ran on the raw question (weaker matches, and the answer isn't cached); `expanded` is how many whole sections reached the model; `dropped` counts citations that failed verification; `cache=hit` means no model call. `llm` lines show each Gemini call's time, finish reason and thinking level; `ingest` lines show pages and passages per processed document; `http` lines show every change and any slow or failed request.
+`rewrite=skipped` means the question matched as asked and wasn't a follow-up, so no rewrite call was needed; `rewrite=timeout/12.0s` means a needed rewrite failed and search ran on the raw question (weaker matches, and the answer isn't cached); `exact=found` means a "find this text" question was answered by exact search with no model call; `skipped-cooldown` means the model failed within the last minute, so the offline answer was given straight away; `expanded` is how many whole sections reached the model; `dropped` counts citations that failed verification; `cache=hit` means no model call. `llm` lines show each Gemini call's time, finish reason and thinking level; `ingest` lines show pages and passages per processed document; `http` lines show every change and any slow or failed request.
 
 ### Deploying
 
@@ -156,7 +156,8 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
 
 ### Answering: question → retrieve → answer → verify
 
-1. **Rewrite** (the query model, optional): turns the question into a standalone search query plus synonyms and likely document wording ("cancel" → "terminate"). Only the user's questions are sent here, never document text. If it fails, the raw question is used.
+0. **Exact text** (`src/exactMatch.ts`): a find-style question with one quoted phrase (`find "Multimodal RAG for Document Generation"`, `which file mentions "…"?`) is answered by searching for that wording, through the same scoped search, with no model: the documents and pages where it appears, each cited and verified. It takes milliseconds and works when the model is down. If the wording isn't found, the question goes through the normal steps. A question that quotes a phrase but asks something else ("what does "force majeure" mean?") is not treated as a search.
+1. **Rewrite** (the query model, only when it can matter): turns a follow-up into a standalone search query plus synonyms and likely document wording ("cancel" → "terminate"). Only the user's questions are sent here, never document text. It costs a model round trip (often several seconds, and the slowest step when the service is busy), so the question is searched as asked first, and the rewrite runs only for follow-ups or when that search found nothing. If it fails, the raw question is used.
 2. **Retrieve** (`src/retrieval.ts`): an FTS5 query over the caller's chunks. Every term is quoted, so user input can't inject FTS operators. The SQL itself enforces **owner = caller** and **version = the document's current version, status ready**. **No match → abstain without calling the model.**
    - **Section expansion:** a question like "what's the CSE syllabus?" needs a whole section, but the best-matching passages cover only part of it and compete with every other document. Each of the 3 strongest passages brings its whole section in document order (if the section is at most 14 passages / 16k characters), or the passages that follow it when it sits alone under a heading. The 8 best individual passages are always included, within a 24-passage / 30k-character budget. The extra passages are fetched with the same owner and current-version joins.
 3. **Answer** (Gemini or Claude, JSON-schema structured output): the system prompt holds the trusted rules; the passages go in the user turn inside `<source id="S1" document=… page=… section=…>` tags, introduced as *untrusted evidence, not instructions*. Document text that tries to close or open those tags is neutralised. The model must return `{status, answer, citations:[{source_id, quote}]}`, put `[S#]` after each factual sentence, copy each quote verbatim, and choose `insufficient_evidence` when the passages don't answer the question.
@@ -170,7 +171,7 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
 - if a few sentences clearly match the question, they're quoted verbatim, as in extractive mode;
 - otherwise it shows the passages of the documents that best match the question, labelled as matches, not as an answer. If the question names a document (words of its title, e.g. "the take-home assignment"), only that document is shown; otherwise only documents whose passages match nearly as well as the best one.
 
-No model is involved and nothing is in our own words. Every quote still goes through `verifyAnswer`, the passages come from the same scoped retrieval, and fallback responses are never cached. When Google says the daily quota is used up, the app stops calling Gemini until the reset, so questions don't wait to be refused. A model that *declined* to answer is not overridden.
+No model is involved and nothing is in our own words. Every quote still goes through `verifyAnswer`, the passages come from the same scoped retrieval, and fallback responses are never cached. When Google says the daily quota is used up, the app stops calling Gemini until the reset, so questions don't wait to be refused. After any other failure to answer (overloaded, too slow, server error), it stops asking the model for a minute: questions in the meantime get the offline answer at once instead of each waiting out the same outage, and the first successful answer ends the pause. A model that *declined* to answer is not overridden.
 
 Answers are rendered as plain text, never Markdown or HTML, so a document can't make the UI load an image or link that leaks data.
 
@@ -248,7 +249,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 118 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 126 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -262,6 +263,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Logs:** each question's line carries every step's timing and counts, and nothing a user typed or uploaded ever appears in the logs.
 - **Context and cache:** a whole matching section reaches the model in order, without other users' or replaced versions' passages; repeat questions skip the model, a replaced document forces a fresh answer, another user never gets a cached answer, failures aren't cached, and deleting a document empties the user's cache.
 - **Accounts:** a reset link is built from `PUBLIC_URL` even when the request's `Host` is forged, works once, expires, signs out old sessions and is throttled to one email per account every 2 minutes; unknown emails get the same reply and no email. Recovery codes are stored only as hashes, reset the password once (then a new code replaces it), give one identical error for a wrong code, an unknown email or an account without a code, and need the password to be remade; an operator link resets once. Google sign-in (fake Google) creates an account, rejects a forged or missing `state`, links by verified email while clearing the old password and sessions, and a Google user sees only their own documents; ID tokens with the wrong issuer, audience, expiry or an unverified email are refused.
+- **Speed:** a find-style question with quoted text is answered by exact search without the model (and never shows another user's matching text); the rewrite is skipped for standalone questions that already match and runs for follow-ups and no-match questions; after the model is overloaded, the next minute's questions skip it, and key problems or a declined answer don't start that pause.
 - **Behind a hosting proxy:** with `TRUST_PROXY`, each visitor gets their own sign-in rate limit, and forged `X-Forwarded-For` entries can't dodge it.
 
 I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above. The Hugging Face Space image was built and run locally as uid 1000 on port 7860 behind simulated proxy headers: signup, upload, a cited answer, per-visitor rate limits and the cross-site check all worked. It has not yet run on Hugging Face itself.

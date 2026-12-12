@@ -1,6 +1,7 @@
 // The answer cache must save repeat model calls without ever serving an answer
 // the current documents wouldn't give, or one belonging to another user.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { MODEL_COOLDOWN_MS } from "../src/answer.ts";
 import { normalizeQuestion } from "../src/answerCache.ts";
 import { ExtractiveModel } from "../src/llm/extractive.ts";
 import { type AnswerModel, type ModelAnswer, ModelError, type PromptSource } from "../src/llm/types.ts";
@@ -88,19 +89,29 @@ describe("answer cache", () => {
     expect(failed.status).toBe(200);
     expect(failed.body.fallback).toBeTruthy();
     const calls = model.answers;
-    const retried = await ask(alice.agent, "How many days do I have to submit expenses?");
-    expect(retried.status).toBe(200);
-    expect(retried.body.cached).toBe(false);
-    expect(retried.body.fallback).toBeNull();
-    expect(model.answers).toBe(calls + 1);
+    // Once the model's cool-down (answer.ts) is over, the same question asks the model again.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + MODEL_COOLDOWN_MS + 1000);
+    try {
+      const retried = await ask(alice.agent, "How many days do I have to submit expenses?");
+      expect(retried.status).toBe(200);
+      expect(retried.body.cached).toBe(false);
+      expect(retried.body.fallback).toBeNull();
+      expect(model.answers).toBe(calls + 1);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
-  it("doesn't cache an answer produced without the rewrite step", async () => {
+  it("doesn't cache an answer produced after the rewrite step failed", async () => {
     model.failRewrites = true;
+    // A follow-up needs the rewrite; a standalone question skips it.
+    const followUp = (agent: typeof alice.agent) =>
+      agent.post("/api/chat/ask").send({ question: "How far ahead must flights be booked?", previousQuestions: ["What is the travel policy?"] });
     try {
       const calls = model.answers;
-      const first = await ask(alice.agent, "How far ahead must flights be booked?");
-      const second = await ask(alice.agent, "How far ahead must flights be booked?");
+      const first = await followUp(alice.agent);
+      const second = await followUp(alice.agent);
       expect(first.status).toBe(200);
       expect(second.body.cached).toBe(false);
       expect(model.answers).toBe(calls + 2);
