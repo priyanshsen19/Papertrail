@@ -83,7 +83,7 @@ export default function Workspace() {
     // A fixed frame (see .app-frame in globals.css): the page never scrolls;
     // only the document list and the chat scroll, inside their panels.
     <div className="app-frame flex flex-col overflow-clip">
-      <header className="flex items-center justify-between gap-3 border-b border-stone-200/80 bg-white/80 px-4 py-2.5 backdrop-blur sm:px-6">
+      <header className="flex items-center justify-between gap-3 border-b border-stone-200/80 bg-white/80 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] backdrop-blur sm:px-6">
         <Link href="/" aria-label="Papertrail home">
           <Logo small />
         </Link>
@@ -94,7 +94,16 @@ export default function Workspace() {
             </span>
             <span className="max-w-[16rem] truncate text-stone-700">{user.email}</span>
           </span>
-          <button type="button" onClick={logout} className="rounded-lg px-3 py-1.5 font-medium text-stone-600 hover:bg-stone-100 hover:text-ink">
+          <button
+            type="button"
+            onClick={logout}
+            aria-label="Sign out"
+            title="Sign out"
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-stone-600 hover:bg-stone-100 hover:text-ink"
+          >
+            <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-xs font-semibold uppercase text-white sm:hidden">
+              {user.email.slice(0, 1)}
+            </span>
             Sign out
           </button>
         </div>
@@ -102,8 +111,12 @@ export default function Workspace() {
 
       {health?.mode === "extractive" && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900" role="note">
-          <strong>Extractive mode:</strong> no AI model is configured on the server, so answers are the closest matching
-          passages quoted verbatim. Set <code>GEMINI_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> to get written answers (still citation-checked).
+          <strong>Extractive mode:</strong>{" "}
+          <span className="sm:hidden">answers are matching passages quoted verbatim (no AI model configured).</span>
+          <span className="hidden sm:inline">
+            no AI model is configured on the server, so answers are the closest matching passages quoted verbatim. Set{" "}
+            <code>GEMINI_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> to get written answers (still citation-checked).
+          </span>
         </div>
       )}
       {loadError && (
@@ -116,7 +129,7 @@ export default function Workspace() {
       )}
 
       {/* Mobile: switch between documents and chat. */}
-      <div className="flex border-b border-stone-200 bg-white lg:hidden" role="tablist" aria-label="View">
+      <div className="flex gap-1 border-b border-stone-200 bg-white px-3 py-2 lg:hidden" role="tablist" aria-label="View">
         {(["chat", "docs"] as const).map((t) => (
           <button
             key={t}
@@ -124,15 +137,22 @@ export default function Workspace() {
             type="button"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`flex-1 py-2.5 text-sm font-medium ${tab === t ? "border-b-2 border-accent text-accent" : "text-stone-500"}`}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-semibold transition-colors ${
+              tab === t ? "bg-accent-soft text-accent" : "text-stone-500 hover:bg-stone-100"
+            }`}
           >
-            {t === "chat" ? "Ask" : `Documents (${documents.length})`}
+            {t === "chat" ? "Ask" : "Library"}
+            {t === "docs" && (
+              <span className={`rounded-full px-1.5 text-xs ${tab === t ? "bg-white text-accent" : "bg-stone-100 text-stone-600"}`}>
+                {documents.length}
+              </span>
+            )}
           </button>
         ))}
       </div>
 
-      <main className="flex min-h-0 flex-1 gap-5 p-3 sm:p-5 lg:grid lg:grid-cols-[22rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
-        <div className={`${tab === "docs" ? "flex" : "hidden"} min-h-0 w-full flex-col lg:flex`}>
+      <main className="flex min-h-0 flex-1 gap-5 sm:p-5 lg:grid lg:grid-cols-[22rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
+        <div className={`${tab === "docs" ? "flex" : "hidden"} min-h-0 w-full flex-col px-3 pt-3 sm:p-0 lg:flex`}>
           <DocumentsPanel documents={documents} loaded={loaded} maxUploadMb={health?.maxUploadMb ?? 25} onChanged={onChanged} />
         </div>
         <div className={`${tab === "chat" ? "flex" : "hidden"} min-h-0 w-full flex-col lg:flex`}>

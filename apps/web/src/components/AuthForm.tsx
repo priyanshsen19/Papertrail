@@ -73,7 +73,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   }
 
   const input =
-    "mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm shadow-xs transition-colors placeholder:text-stone-400 hover:border-stone-400 focus:border-accent";
+    "mt-1.5 w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-base shadow-xs sm:text-sm transition-colors placeholder:text-stone-400 hover:border-stone-400 focus:border-accent";
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[1fr_1.1fr]">

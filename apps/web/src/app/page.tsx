@@ -56,7 +56,7 @@ function AnswerPreview() {
                 <span className="rounded bg-accent-soft px-1.5 font-semibold text-accent">S1</span>
                 <span className="font-medium text-stone-700">Travel &amp; Expense Policy</span> v2 · p. 2 · § Daily allowances
               </p>
-              <p className="mt-2 font-mono text-[12px] leading-relaxed text-stone-700">
+              <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-[11px] leading-relaxed text-stone-700 sm:text-[12px]">
                 | City | Hotel cap per night | Meals |<br />
                 <mark className="rounded-sm bg-marker px-0.5 text-ink">| London | $280 | $75 |</mark>
                 <br />| New York | $350 | $85 |
@@ -85,31 +85,31 @@ export default function Home() {
       </header>
 
       <main>
-        <section className="mx-auto grid max-w-6xl items-center gap-14 px-5 pb-20 pt-10 sm:px-8 lg:grid-cols-[1.05fr_1fr] lg:pt-16">
+        <section className="mx-auto grid max-w-6xl items-center gap-12 px-5 pb-16 pt-6 sm:pb-20 sm:pt-10 sm:px-8 lg:grid-cols-[1.05fr_1fr] lg:pt-16">
           <div className="rise">
             <p className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-3 py-1 text-xs font-medium text-stone-600">
               <span className="h-1.5 w-1.5 rounded-full bg-marker-deep" aria-hidden="true" />
               Chat with your documents, without the guesswork
             </p>
-            <h1 className="mt-6 font-serif text-5xl font-semibold leading-[1.05] tracking-tight text-ink sm:text-6xl">
+            <h1 className="mt-5 font-serif text-[2.6rem] font-semibold leading-[1.05] tracking-tight text-ink sm:text-6xl">
               Answers you can <span className="marker">trace</span> back to the page.
             </h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-stone-600">
+            <p className="mt-5 max-w-xl text-base leading-relaxed sm:mt-6 sm:text-lg text-stone-600">
               Upload your contracts, policies, manuals and reports. Ask in plain language. Papertrail answers only from
               your documents, and shows you exactly where every answer came from.
             </p>
-            <div className="mt-8 flex flex-wrap items-center gap-3">
+            <div className="mt-8 grid gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
               <Link
                 href="/signup"
-                className="rounded-xl bg-accent px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-accent-deep"
+                className="rounded-xl bg-accent px-5 py-3 text-center text-sm font-semibold text-white shadow-sm hover:bg-accent-deep"
               >
                 Start with your documents →
               </Link>
-              <Link href="/login" className="rounded-xl px-4 py-3 text-sm font-semibold text-accent hover:bg-accent-soft">
+              <Link href="/login" className="rounded-xl border border-accent/20 px-4 py-3 text-center text-sm font-semibold text-accent hover:bg-accent-soft sm:border-transparent">
                 I have an account
               </Link>
             </div>
-            <p className="mt-4 text-xs text-stone-500">Free to try. Your documents are visible only to you.</p>
+            <p className="mt-4 text-center text-xs text-stone-500 sm:text-left">Free to try. Your documents are visible only to you.</p>
           </div>
           <div className="rise [animation-delay:120ms]">
             <AnswerPreview />
@@ -119,7 +119,7 @@ export default function Home() {
         <section className="border-y border-stone-200 bg-white">
           <div className="mx-auto grid max-w-6xl gap-px bg-stone-200 sm:grid-cols-3">
             {PROMISES.map((p) => (
-              <div key={p.title} className="bg-white px-6 py-10 sm:px-8">
+              <div key={p.title} className="bg-white px-5 py-8 sm:px-8 sm:py-10">
                 <h2 className="font-serif text-2xl font-semibold text-ink">{p.title}</h2>
                 <p className="mt-3 text-sm leading-relaxed text-stone-600">{p.body}</p>
               </div>
@@ -127,13 +127,19 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="mx-auto max-w-6xl px-5 py-20 sm:px-8">
-          <h2 className="max-w-2xl font-serif text-4xl font-semibold tracking-tight text-ink">
+        <section className="mx-auto max-w-6xl px-5 py-16 sm:px-8 sm:py-20">
+          <h2 className="max-w-2xl font-serif text-3xl font-semibold sm:text-4xl tracking-tight text-ink">
             From question to source, every step leaves a trail.
           </h2>
-          <ol className="mt-12 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          <ol className="mt-10 grid gap-7 sm:mt-12 sm:grid-cols-2 sm:gap-8 lg:grid-cols-4">
             {STEPS.map((s, i) => (
-              <li key={s.n} className="relative">
+              <li key={s.n} className="relative grid grid-cols-[2.5rem_1fr] gap-x-4 sm:block">
+                {i < STEPS.length - 1 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -bottom-7 left-5 top-12 border-l-2 border-dotted border-accent/40 sm:hidden"
+                  />
+                )}
                 {i < STEPS.length - 1 && (
                   <span
                     aria-hidden="true"
@@ -143,17 +149,19 @@ export default function Home() {
                 <span className="relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-accent font-serif text-sm font-semibold text-white">
                   {s.n}
                 </span>
-                <h3 className="mt-4 text-lg font-semibold text-ink">{s.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-stone-600">{s.body}</p>
+                <div>
+                  <h3 className="mt-1.5 text-lg font-semibold text-ink sm:mt-4">{s.title}</h3>
+                  <p className="mt-1 text-sm leading-relaxed text-stone-600 sm:mt-2">{s.body}</p>
+                </div>
               </li>
             ))}
           </ol>
         </section>
 
         <section className="px-5 pb-20 sm:px-8">
-          <div className="paper-lines relative mx-auto max-w-6xl overflow-hidden rounded-3xl bg-accent-deep px-8 py-14 text-center sm:px-14">
+          <div className="paper-lines relative mx-auto max-w-6xl overflow-hidden rounded-3xl bg-accent-deep px-6 py-12 text-center sm:px-8 sm:py-14 sm:px-14">
             <LogoMark className="mx-auto h-12 w-12" inverted />
-            <p className="mx-auto mt-6 max-w-2xl font-serif text-3xl leading-snug text-white sm:text-4xl">
+            <p className="mx-auto mt-6 max-w-2xl font-serif text-2xl leading-snug text-white sm:text-4xl">
               A wrong answer is worse than no answer. So every answer shows its <span className="text-marker">source</span>.
             </p>
             <p className="mt-3 text-sm text-white/70">Built for people who make real decisions from their documents.</p>
@@ -168,7 +176,7 @@ export default function Home() {
       </main>
 
       <footer className="border-t border-stone-200">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-6 text-xs text-stone-500 sm:px-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-6 text-xs text-stone-500 sm:px-8">
           <Logo small />
           <p>Answers from your documents, with sources. Nothing else.</p>
         </div>

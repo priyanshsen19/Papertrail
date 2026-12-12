@@ -54,11 +54,26 @@ body {
   .rise { animation: none; }
 }
 
-/* Visible keyboard focus everywhere. */
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  border-radius: 4px;
+/* Visible keyboard focus everywhere. In the base layer, so a field that draws
+   its own focus state (the question box) can opt out with outline-none. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+}
+
+/* Keep content clear of the iPhone home bar and notch. */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Phones: no tap flash, and no font inflation on rotation. */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 dialog::backdrop {

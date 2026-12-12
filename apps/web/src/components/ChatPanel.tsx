@@ -77,19 +77,19 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
   return (
     <section
       aria-labelledby="chat-heading"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_12px_40px_-24px_rgb(29_59_51/0.3)]"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white sm:rounded-2xl sm:border sm:border-stone-200 sm:shadow-[0_12px_40px_-24px_rgb(29_59_51/0.3)]"
     >
       <h2 id="chat-heading" className="sr-only">
         Ask your documents
       </h2>
-      <div ref={listRef} data-scroll-container className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 sm:px-8" aria-live="polite">
+      <div ref={listRef} data-scroll-container className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-8 sm:py-6" aria-live="polite">
         {turns.length === 0 ? (
-          <div className="rise mx-auto flex h-full max-w-xl flex-col items-center justify-center py-10 text-center">
+          <div className="rise mx-auto flex min-h-full max-w-xl flex-col items-center justify-center py-6 text-center sm:py-10">
             <div className="relative">
               <div aria-hidden="true" className="absolute inset-0 -z-10 scale-150 rounded-full bg-accent-soft blur-xl" />
-              <LogoMark className="h-14 w-14" />
+              <LogoMark className="h-12 w-12 sm:h-14 sm:w-14" />
             </div>
-            <p className="mt-6 font-serif text-3xl font-semibold tracking-tight text-ink">
+            <p className="mt-5 font-serif text-[1.75rem] font-semibold leading-tight sm:mt-6 sm:text-3xl tracking-tight text-ink">
               What would you like to <span className="marker">know</span>?
             </p>
             <p className="mt-3 text-sm leading-relaxed text-stone-600">
@@ -159,7 +159,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
       </div>
 
       <form
-        className="border-t border-stone-100 bg-stone-50/60 px-3 pb-3 pt-2.5 sm:px-6 sm:pb-5"
+        className="pb-safe border-t border-stone-100 bg-stone-50/60 px-3 pt-2.5 sm:px-6 sm:pb-5"
         onSubmit={(e) => {
           e.preventDefault();
           void ask(question);
@@ -174,7 +174,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
               id="scope"
               value={scope}
               onChange={(e) => setScope(e.target.value)}
-              className="max-w-[18rem] truncate rounded-full border border-stone-200 bg-white px-3 py-1 font-medium text-stone-700"
+              className="min-w-0 max-w-[18rem] flex-1 truncate rounded-full border border-stone-200 bg-white px-3 py-1 text-base font-medium text-stone-700 sm:flex-none sm:text-xs"
             >
               <option value="all">All ready documents ({ready.length})</option>
               {ready.map((d) => (
@@ -191,7 +191,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
             <textarea
               id="question"
               ref={inputRef}
-              rows={2}
+              rows={1}
               maxLength={2000}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
@@ -202,7 +202,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
                 }
               }}
               placeholder={ready.length ? "Ask anything about your documents…" : "Upload a document first"}
-              className="min-h-[2.75rem] flex-1 resize-none bg-transparent py-2 text-sm outline-none focus-visible:outline-none"
+              className="min-h-[2.75rem] min-w-0 flex-1 resize-none bg-transparent py-2 text-base outline-none focus-visible:outline-none sm:text-sm"
             />
             <button
               type="submit"
@@ -216,7 +216,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
               </svg>
             </button>
           </div>
-          <p className="mt-1.5 text-center text-[11px] text-stone-400">
+          <p className="mt-1.5 hidden text-center text-[11px] text-stone-400 sm:block">
             Enter to send · Shift+Enter for a new line · Every quote is checked against your documents
           </p>
         </div>
