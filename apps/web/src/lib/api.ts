@@ -17,6 +17,10 @@ function toError(status: number, body: unknown): ApiRequestError {
   const err = (body as ApiError | null)?.error;
   if (err?.message) return new ApiRequestError(status, err.code, err.message, err.fields);
   if (status === 413) return new ApiRequestError(status, "too_large", "That file is larger than the upload limit.");
+  // A proxy (Next.js, Cloudflare) gave up waiting before the API answered.
+  if (status === 504 || status === 524) {
+    return new ApiRequestError(status, "timeout", "The server took too long to respond. Please try again.");
+  }
   if (status >= 500) return new ApiRequestError(status, "server", "The server had a problem. Please try again.");
   return new ApiRequestError(status, "unknown", `Request failed (${status}).`);
 }

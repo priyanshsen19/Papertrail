@@ -13,6 +13,7 @@ import {
   buildRewriteUserMessage,
 } from "./prompt.ts";
 import { AnswerSchema, RewriteSchema } from "./schemas.ts";
+import { MODEL_TIMEOUTS, type ModelTimeouts, withTimeout } from "./timeouts.ts";
 import { type AnswerModel, type ModelAnswer, ModelError, type PromptSource, type QueryRewrite } from "./types.ts";
 
 /** The subset of the SDK client we use; lets tests substitute a fake. */
@@ -21,7 +22,7 @@ export interface GeminiClient {
     generateContent(params: {
       model: string;
       contents: string;
-      config: Record<string, unknown>;
+      config: Record<string, unknown> & { abortSignal?: AbortSignal };
     }): Promise<{ text?: string; candidates?: { finishReason?: string }[]; promptFeedback?: { blockReason?: string } }>;
   };
 }
@@ -42,17 +43,22 @@ export class GeminiModel implements AnswerModel {
     private readonly answerModel: string,
     private readonly queryModel: string,
     client?: GeminiClient,
+    private readonly timeouts: ModelTimeouts = MODEL_TIMEOUTS,
   ) {
-    this.client = client ?? (new GoogleGenAI({ apiKey }) as unknown as GeminiClient);
+    // The SDK's default (5 attempts, waits up to 60 s) can retry a rate limit
+    // for minutes. Keep retries short; withTimeout bounds the total anyway.
+    this.client =
+      client ??
+      (new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 3, maxDelay: 4 } } }) as unknown as GeminiClient);
   }
 
   async rewriteQuery(question: string, previousQuestions: string[]): Promise<QueryRewrite> {
-    const out = await this.generate(this.queryModel, REWRITE_SYSTEM_PROMPT, buildRewriteUserMessage(question, previousQuestions), REWRITE_JSON_SCHEMA, RewriteSchema, 2000);
+    const out = await this.generate(this.queryModel, REWRITE_SYSTEM_PROMPT, buildRewriteUserMessage(question, previousQuestions), REWRITE_JSON_SCHEMA, RewriteSchema, 2000, this.timeouts.rewriteMs);
     return { query: out.query, keywords: out.keywords.slice(0, 10) };
   }
 
   async answer(question: string, sources: PromptSource[]): Promise<ModelAnswer> {
-    return this.generate(this.answerModel, ANSWER_SYSTEM_PROMPT, buildAnswerUserMessage(question, sources), ANSWER_JSON_SCHEMA, AnswerSchema, 16000);
+    return this.generate(this.answerModel, ANSWER_SYSTEM_PROMPT, buildAnswerUserMessage(question, sources), ANSWER_JSON_SCHEMA, AnswerSchema, 16000, this.timeouts.answerMs);
   }
 
   private async generate<T extends z.ZodType>(
@@ -62,19 +68,23 @@ export class GeminiModel implements AnswerModel {
     responseJsonSchema: Record<string, unknown>,
     schema: T,
     maxOutputTokens: number,
+    timeoutMs: number,
   ): Promise<z.infer<T>> {
     let res;
     try {
-      res = await this.client.models.generateContent({
-        model,
-        contents: user,
-        config: {
-          systemInstruction: system,
-          responseMimeType: "application/json",
-          responseJsonSchema,
-          maxOutputTokens,
-        },
-      });
+      res = await withTimeout(timeoutMs, (abortSignal) =>
+        this.client.models.generateContent({
+          model,
+          contents: user,
+          config: {
+            systemInstruction: system,
+            responseMimeType: "application/json",
+            responseJsonSchema,
+            maxOutputTokens,
+            abortSignal,
+          },
+        }),
+      );
     } catch (err) {
       throw toModelError(err);
     }

@@ -105,3 +105,49 @@ describe("Gemini through the full pipeline", () => {
     expect(res.body.error.message).toMatch(/declined/);
   });
 });
+
+describe("Gemini that never responds", () => {
+  // A call that hangs until it is aborted, like a request stuck behind rate-limit retries.
+  const hanging = () => {
+    const signals: AbortSignal[] = [];
+    const client: GeminiClient = {
+      models: {
+        generateContent: (params) =>
+          new Promise((_, reject) => {
+            const signal = params.config.abortSignal!;
+            signals.push(signal);
+            signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          }),
+      },
+    };
+    return { client, signals };
+  };
+  const fast = { rewriteMs: 50, answerMs: 80 };
+
+  it("gives up at the time limit with a message, and cancels the request", async () => {
+    const { client, signals } = hanging();
+    const model = new GeminiModel("k", "m", "m", client, fast);
+    const started = Date.now();
+    const err = await model.answer("q", []).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ModelError);
+    expect((err as ModelError).status).toBe(504);
+    expect((err as ModelError).message).toMatch(/took too long/);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(signals[0]!.aborted).toBe(true);
+  });
+
+  it("returns a 504 with that message through the API instead of a dropped connection", async () => {
+    const { client } = hanging();
+    const ctx = makeTestApp(new GeminiModel("k", "m", "m", client, fast));
+    try {
+      const { agent } = await signUp(ctx.app);
+      await uploadAndWait(ctx, agent, await travelPolicy(1), "policy.pdf");
+      // The rewrite times out too and falls back to the raw question; the answer then times out.
+      const res = await agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" });
+      expect(res.status).toBe(504);
+      expect(res.body.error.message).toMatch(/took too long/);
+    } finally {
+      ctx.cleanup();
+    }
+  });
+});
