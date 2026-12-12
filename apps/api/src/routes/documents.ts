@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Router, type Request } from "express";
 import multer from "multer";
-import type { DocumentListResponse, DocumentStatus, DocumentSummary } from "@papertrail/shared";
+import type { DeleteAllResponse, DocumentListResponse, DocumentStatus, DocumentSummary } from "@papertrail/shared";
 import type { Config } from "../config.ts";
 import { type DB, checkpoint, deleteVersionData, now } from "../db.ts";
 import { ExtractionError, detectKind } from "../extract/index.ts";
@@ -263,6 +263,31 @@ export function documentsRouter(db: DB, config: Config, queue: IngestQueue) {
     await removeFiles(config.dataDir, filesToDelete);
     checkpoint(db);
     res.json({ document: getSummary(user.id, docId) });
+  });
+
+  /**
+   * Delete all of the user's documents at once: the same clean-up as deleting
+   * each one (files, versions, chunks, index rows, cached answers), in one
+   * transaction, scoped to this user only.
+   */
+  router.delete("/", async (req, res) => {
+    const user = currentUser(req);
+    const files = db
+      .prepare<[string, string], { id: string; storage_path: string }>(
+        `SELECT v.id, v.storage_path FROM document_versions v JOIN documents d ON d.id = v.document_id
+         WHERE d.user_id = ? AND v.user_id = ?`,
+      )
+      .all(user.id, user.id);
+    const deleted = db.transaction(() => {
+      for (const f of files) deleteVersionData(db, user.id, f.id);
+      return db.prepare("DELETE FROM documents WHERE user_id = ?").run(user.id).changes;
+    })();
+    await removeFiles(
+      config.dataDir,
+      files.map((f) => f.storage_path),
+    );
+    checkpoint(db);
+    res.json({ deleted } satisfies DeleteAllResponse);
   });
 
   /** Delete the document: every version's file, chunks, index rows and metadata. */

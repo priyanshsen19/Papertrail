@@ -58,6 +58,11 @@ export interface DocumentListResponse {
   documents: DocumentSummary[];
 }
 
+/** DELETE /api/documents: how many documents were removed. */
+export interface DeleteAllResponse {
+  deleted: number;
+}
+
 // ---------------------------------------------------------------- chat
 
 export const askRequestSchema = z.object({

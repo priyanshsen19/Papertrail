@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { DocumentSummary } from "@papertrail/shared";
+import type { DeleteAllResponse, DocumentSummary } from "@papertrail/shared";
 import { ApiRequestError, api, formatBytes, uploadFile } from "@/lib/api";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -27,7 +27,24 @@ export function DocumentsPanel({
 }) {
   const [pending, setPending] = useState<PendingUpload[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [deleteAllError, setDeleteAllError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  async function deleteAll() {
+    setConfirmDeleteAll(false);
+    setDeletingAll(true);
+    setDeleteAllError(null);
+    try {
+      await api<DeleteAllResponse>("/documents", { method: "DELETE" });
+      onChanged();
+    } catch (err) {
+      setDeleteAllError(err instanceof ApiRequestError ? err.message : "Couldn't delete your documents. Please try again.");
+    } finally {
+      setDeletingAll(false);
+    }
+  }
 
   function precheck(file: File): string | null {
     if (!/\.(pdf|md|markdown|txt)$/i.test(file.name)) {
@@ -68,10 +85,41 @@ export function DocumentsPanel({
         <h2 id="docs-heading" className="font-serif text-xl font-semibold text-ink">
           Your library
         </h2>
-        <span className="rounded-full bg-stone-200/70 px-2 py-0.5 text-xs font-medium text-stone-600">
-          {documents.length ? `${documents.length} document${documents.length === 1 ? "" : "s"}` : "Empty"}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="rounded-full bg-stone-200/70 px-2 py-0.5 text-xs font-medium text-stone-600">
+            {documents.length ? `${documents.length} document${documents.length === 1 ? "" : "s"}` : "Empty"}
+          </span>
+          {documents.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteAll(true)}
+              disabled={deletingAll}
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 disabled:opacity-60"
+            >
+              <svg viewBox="0 0 20 20" className="h-3.5 w-3.5" aria-hidden="true">
+                <path d="M4 6h12M8 6V4.5A1 1 0 019 3.5h2a1 1 0 011 1V6m-6.5 0l.7 9.1a1.5 1.5 0 001.5 1.4h4.6a1.5 1.5 0 001.5-1.4L15.5 6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {deletingAll ? "Deleting…" : "Delete all"}
+            </button>
+          )}
+        </div>
       </div>
+      {deleteAllError && (
+        <p role="alert" className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-800">
+          {deleteAllError}
+        </p>
+      )}
+      <ConfirmDialog
+        open={confirmDeleteAll}
+        title={`Delete all ${documents.length} document${documents.length === 1 ? "" : "s"}?`}
+        confirmLabel="Delete all permanently"
+        destructive
+        onConfirm={deleteAll}
+        onCancel={() => setConfirmDeleteAll(false)}
+      >
+        Every file in your library, with its extracted text and search index, is removed from the server immediately and will no
+        longer be used to answer questions. This can&apos;t be undone.
+      </ConfirmDialog>
 
       <div
         onDragOver={(e) => {

@@ -59,7 +59,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 94 API tests (offline, no key needed) |
+| `npm test` | 95 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -221,14 +221,14 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 94 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 95 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
 - **Processing:** PDF → ready with page/section/table metadata; scanned PDF → failed with an actionable message; partly-scanned → ready with a page warning; disguised/unsupported files → 415; oversized → 413.
 - **Answers:** a table question answered from the right row, page and section; a prose answer with page; abstention on unrelated questions; document-scoped search.
 - **Replacement:** old answer gone while v2 processes; v2 answers after; v1 file, rows and index entries physically gone; failed replacement → unsearchable → restore.
-- **Deletion:** file, versions, chunks, FTS rows removed; a unique marker string absent from the database and WAL files afterwards; deleting mid-processing discards the result.
+- **Deletion:** file, versions, chunks, FTS rows removed; a unique marker string absent from the database and WAL files afterwards; deleting mid-processing discards the result; "Delete all" clears one user's whole library and leaves other users' untouched.
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.

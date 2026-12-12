@@ -60,6 +60,7 @@ describe("authentication", () => {
     const checks = [
       app.get("/api/documents"),
       app.post("/api/documents"),
+      app.delete("/api/documents"),
       app.get(`/api/documents/${id}`),
       app.get(`/api/documents/${id}/file`),
       app.post(`/api/documents/${id}/versions`),

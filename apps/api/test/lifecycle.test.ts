@@ -129,3 +129,42 @@ describe("deleting a document", () => {
     }
   });
 });
+
+describe("deleting all documents", () => {
+  it("removes every document of this user, and nothing of anyone else's", async () => {
+    const alice = await signUp(ctx.app);
+    const bob = await signUp(ctx.app);
+    await uploadAndWait(ctx, alice.agent, await travelPolicy(1), "policy.pdf");
+    const md = new TextEncoder().encode("# Notes\n\nThe quarterly offsite is in Lisbon.\n");
+    await uploadAndWait(ctx, alice.agent, md, "notes.md");
+    const failed = await uploadAndWait(ctx, alice.agent, await scannedLetter(), "scan.pdf");
+    expect(failed.status).toBe("failed");
+    const bobDoc = await uploadAndWait(ctx, bob.agent, await travelPolicy(2), "policy.pdf");
+    await alice.agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" });
+    expect(answerCache.countFor(alice.userId)).toBeGreaterThan(0);
+
+    const res = await alice.agent.delete("/api/documents");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ deleted: 3 });
+
+    expect((await alice.agent.get("/api/documents")).body.documents).toEqual([]);
+    for (const table of ["documents", "document_versions", "chunks"]) {
+      expect(count(`SELECT COUNT(*) n FROM ${table} WHERE user_id = ?`, alice.userId)).toBe(0);
+    }
+    expect(count("SELECT COUNT(*) n FROM chunks_fts WHERE user_id = ?", alice.userId)).toBe(0);
+    expect(fs.readdirSync(path.join(ctx.dataDir, "uploads", alice.userId))).toHaveLength(0);
+    expect(answerCache.countFor(alice.userId)).toBe(0);
+    const ask = (await alice.agent.post("/api/chat/ask").send({ question: "Where is the quarterly offsite?" })).body as AskResponse;
+    expect(ask.status).toBe("insufficient_evidence");
+    expect(JSON.stringify(ask)).not.toContain("Lisbon");
+
+    // Bob's library is untouched and still answers.
+    const bobDocs = (await bob.agent.get("/api/documents")).body.documents;
+    expect(bobDocs.map((d: { id: string }) => d.id)).toEqual([bobDoc.id]);
+    const bobAsk = (await bob.agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" })).body as AskResponse;
+    expect(bobAsk.status).toBe("answered");
+
+    // Deleting an empty library is fine, and it needs a session.
+    expect((await alice.agent.delete("/api/documents")).body).toEqual({ deleted: 0 });
+  });
+});
