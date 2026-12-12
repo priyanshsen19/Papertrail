@@ -33,11 +33,13 @@ Run `npm test` and `npm run typecheck` after every change. Never claim they pass
    filter in the client. Other users' resources return 404, not 403.
 2. **Only the current, ready version is searchable.** Retrieval joins on
    `documents.current_version_id = chunks.version_id AND status = 'ready'`. Do not add a
-   retrieval path that bypasses `searchChunks`.
+   retrieval path that bypasses `searchChunks`. Section expansion (`retrieveContext`) starts
+   from its results and fetches neighbours only through the same scoped joins.
 3. **Deletion removes everything derived.** File, version rows, chunks and FTS rows go in
    one transaction (`deleteVersionData`), then the file is removed and the WAL
    checkpointed. If you add a new derived store (embeddings, caches, logs with content),
-   it must be deleted in the same place and covered by `test/lifecycle.test.ts`.
+   it must be deleted in the same place and covered by `test/lifecycle.test.ts` (the answer
+   cache is purged there).
 4. **Document text is untrusted data.** It goes only in the user turn, inside `<source>`
    tags, escaped with `escapeForPrompt`. Never put document text in a system prompt, never
    give the model tools, never render model output as HTML/Markdown.

@@ -40,7 +40,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 54 API tests (offline, no key needed) |
+| `npm test` | 63 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -98,7 +98,8 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
 ### Answering: question → retrieve → answer → verify
 
 1. **Rewrite** (the query model, optional): turns the question into a standalone search query plus synonyms and likely document wording ("cancel" → "terminate"). Only the user's questions are sent here, never document text. If it fails, the raw question is used.
-2. **Retrieve** (`src/retrieval.ts`): an FTS5 query over the caller's chunks. Every term is quoted, so user input can't inject FTS operators. The SQL itself enforces **owner = caller** and **version = the document's current version, status ready**. Top 8 passages go forward. **No match → abstain without calling the model.**
+2. **Retrieve** (`src/retrieval.ts`): an FTS5 query over the caller's chunks. Every term is quoted, so user input can't inject FTS operators. The SQL itself enforces **owner = caller** and **version = the document's current version, status ready**. **No match → abstain without calling the model.**
+   - **Section expansion:** a question like "what's the CSE syllabus?" needs a whole section, but the best-matching passages cover only part of it and compete with every other document. Each of the 3 strongest passages brings its whole section in document order (if the section is at most 14 passages / 16k characters), or the passages that follow it when it sits alone under a heading. The 8 best individual passages are always included, within a 24-passage / 30k-character budget. The extra passages are fetched with the same owner and current-version joins.
 3. **Answer** (Gemini or Claude, JSON-schema structured output): the system prompt holds the trusted rules; the passages go in the user turn inside `<source id="S1" document=… page=… section=…>` tags, introduced as *untrusted evidence, not instructions*. Document text that tries to close or open those tags is neutralised. The model must return `{status, answer, citations:[{source_id, quote}]}`, put `[S#]` after each factual sentence, copy each quote verbatim, and choose `insufficient_evidence` when the passages don't answer the question.
 4. **Verify** (`src/answer.ts`), the step the model can't talk its way past:
    - a citation must name a passage that was actually retrieved for this user and question;
@@ -107,6 +108,8 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
    - **an "answered" response with no verified citation is withheld** and becomes "I found related passages, but couldn't verify an answer against them."
 
 Answers are rendered as plain text, never Markdown or HTML, so a document can't make the UI load an image or link that leaks data.
+
+**Answer cache** (`src/answerCache.ts`): asking the same question again (ignoring case, spacing and trailing punctuation) reuses the earlier answer instead of calling the model, and the UI says so. The key includes the user, the follow-up context, the scope and the exact current version of every searchable document, so any upload, replacement, restore or deletion means a fresh answer. It lives in memory only (1 hour, 500 entries), errors are never cached, and deleting a document purges the user's cached answers, because they quote document text. Paraphrased questions aren't matched; that would need embeddings.
 
 ---
 
@@ -180,7 +183,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 54 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 63 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -191,6 +194,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
+- **Context and cache:** a whole matching section reaches the model in order, without other users' or replaced versions' passages; repeat questions skip the model, a replaced document forces a fresh answer, another user never gets a cached answer, failures aren't cached, and deleting a document empties the user's cache.
 - **Behind a hosting proxy:** with `TRUST_PROXY`, each visitor gets their own sign-in rate limit, and forged `X-Forwarded-For` entries can't dodge it.
 
 I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above. The Hugging Face Space image was built and run locally as uid 1000 on port 7860 behind simulated proxy headers: signup, upload, a cited answer, per-visitor rate limits and the cross-site check all worked. It has not yet run on Hugging Face itself.
