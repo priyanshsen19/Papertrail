@@ -21,6 +21,12 @@ export interface Config {
   maxUploadBytes: number;
   /** Mark the session cookie Secure (set when served over HTTPS). */
   cookieSecure: boolean;
+  /**
+   * Which proxy hops Express trusts when reading the client IP from
+   * X-Forwarded-For (used by the rate limiters). Express "trust proxy" syntax:
+   * a hop count or a list such as "loopback, uniquelocal".
+   */
+  trustProxy: string | number;
   /** Which provider answers: chosen by LLM_PROVIDER, else whichever key is set. */
   provider: "gemini" | "anthropic" | "extractive";
   anthropicApiKey: string | null;
@@ -39,6 +45,15 @@ function pickProvider(gemini: string | null, anthropic: string | null): Config["
   return "extractive";
 }
 
+// Default: only the Next.js proxy on localhost. Behind a hosting proxy on a
+// private network (e.g. Hugging Face Spaces) use "loopback, uniquelocal" so the
+// client IP the host appended is used, while spoofed entries further left are not.
+function parseTrustProxy(raw: string | undefined): string | number {
+  const value = raw?.trim();
+  if (!value) return "loopback";
+  return /^\d+$/.test(value) ? Number(value) : value;
+}
+
 export function loadConfig(overrides: Partial<Config> = {}): Config {
   const dataDir = process.env.DATA_DIR ?? "./data";
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
@@ -48,6 +63,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     dataDir: path.isAbsolute(dataDir) ? dataDir : path.join(repoRoot, dataDir),
     maxUploadBytes: int("MAX_UPLOAD_MB", 25) * 1024 * 1024,
     cookieSecure: process.env.COOKIE_SECURE === "true",
+    trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
     provider: pickProvider(geminiApiKey, anthropicApiKey),
     anthropicApiKey,
     geminiApiKey,

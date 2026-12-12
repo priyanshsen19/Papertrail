@@ -24,7 +24,8 @@ export interface AppDeps {
 export function createApp({ db, config, queue, model, rateLimit = true }: AppDeps) {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", "loopback"); // requests arrive via the Next.js proxy on localhost
+  // Requests arrive via the Next.js proxy on localhost (plus a hosting proxy when deployed).
+  app.set("trust proxy", config.trustProxy);
   app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } } }));
   app.use(express.json({ limit: "64kb" }));
   app.use(cookieParser());
