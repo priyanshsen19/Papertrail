@@ -142,6 +142,21 @@ export function deleteVersionData(db: DB, userId: string, versionId: string): vo
 }
 
 /**
+ * Remove every document of one user and everything derived from it (index
+ * rows, chunks, versions, cached answers). Run inside a transaction; returns
+ * the stored files for the caller to delete once it commits.
+ */
+export function deleteUserDocuments(db: DB, userId: string): { files: string[]; deleted: number } {
+  const versions = db
+    .prepare<[string], { id: string; storage_path: string }>("SELECT id, storage_path FROM document_versions WHERE user_id = ?")
+    .all(userId);
+  for (const v of versions) deleteVersionData(db, userId, v.id);
+  const deleted = db.prepare("DELETE FROM documents WHERE user_id = ?").run(userId).changes;
+  answerCache.purgeUser(userId);
+  return { files: versions.map((v) => v.storage_path), deleted };
+}
+
+/**
  * After deletions, fold the write-ahead log back into the main file and
  * truncate it, so deleted text does not linger in the -wal file.
  */

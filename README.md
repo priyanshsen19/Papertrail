@@ -59,7 +59,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 109 API tests (offline, no key needed) |
+| `npm test` | 112 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -108,7 +108,7 @@ How it behaves: the flow runs on the server (authorization code + PKCE + a one-t
 
 ## What you can do
 
-1. **Sign up / sign in** with email and password, or with Google; reset a forgotten password by email (both optional, see [Sign-in options](#sign-in-options-google-and-forgot-password)).
+1. **Sign up / sign in** with email and password, or with Google; reset a forgotten password by email (both optional, see [Sign-in options](#sign-in-options-google-and-forgot-password)). **Delete your account** from the account panel (click your avatar): you type your email, plus your password if you have one, and the account, every document and everything derived from them are removed.
 2. **Upload** PDFs (primary), Markdown or plain text — drag and drop or pick files, with upload progress. Each document shows **Processing → Ready** or **Failed** with the reason ("This looks like a scanned PDF, and OCR isn't supported yet"), plus warnings for partial problems ("Page 2 had no selectable text and can't be searched").
 3. **Ask** in plain language, across all documents or one. With a model configured, follow-ups work too ("what about Berlin?"): earlier questions (never earlier answers) are used to rewrite the search.
 4. **Read the answer with sources.** Inline `[S1]` markers open the source card: document, version, page, section, the exact quote, and the full retrieved passage with the quote highlighted, plus a link that opens the PDF at that page.
@@ -238,14 +238,14 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 109 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 112 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
 - **Processing:** PDF → ready with page/section/table metadata; scanned PDF → failed with an actionable message; partly-scanned → ready with a page warning; disguised/unsupported files → 415; oversized → 413.
 - **Answers:** a table question answered from the right row, page and section; a prose answer with page; abstention on unrelated questions; document-scoped search.
 - **Replacement:** old answer gone while v2 processes; v2 answers after; v1 file, rows and index entries physically gone; failed replacement → unsearchable → restore.
-- **Deletion:** file, versions, chunks, FTS rows removed; a unique marker string absent from the database and WAL files afterwards; deleting mid-processing discards the result; "Delete all" clears one user's whole library and leaves other users' untouched.
+- **Deletion:** file, versions, chunks, FTS rows removed; a unique marker string absent from the database and WAL files afterwards; deleting mid-processing discards the result; "Delete all" clears one user's whole library and leaves other users' untouched; deleting an account needs the typed email and the password, then removes the user, documents, index rows, cached answers, sessions, reset links and upload folder, and leaves other accounts untouched.
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
@@ -305,5 +305,6 @@ All under `/api`, JSON, cookie session. Private routes return 401 without a sess
 | POST | `/documents/:id/restore` | after a failed replacement |
 | DELETE | `/documents/:id` | delete everything |
 | DELETE | `/documents` | delete all of the user's documents |
+| POST | `/auth/account/delete` `{confirmEmail, password?}` | delete the account and everything in it |
 | POST | `/chat/ask` `{question, documentIds?, previousQuestions?}` | answer + citations |
 | GET | `/health` | mode, limits |

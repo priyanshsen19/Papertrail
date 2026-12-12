@@ -30,6 +30,23 @@ export const resetPasswordSchema = z.object({
 });
 export type ResetPasswordRequest = z.infer<typeof resetPasswordSchema>;
 
+/**
+ * Permanently delete the signed-in account. The email must be typed out, and
+ * the password given when the account has one (Google-only accounts have none).
+ */
+export const deleteAccountSchema = z.object({
+  confirmEmail: z.string().trim().toLowerCase().max(254),
+  password: z.string().max(200).optional(),
+});
+export type DeleteAccountRequest = z.infer<typeof deleteAccountSchema>;
+
+/** GET /api/auth/me */
+export interface MeResponse {
+  user: User;
+  /** False for accounts that only sign in with Google. */
+  hasPassword: boolean;
+}
+
 export interface User {
   id: string;
   email: string;

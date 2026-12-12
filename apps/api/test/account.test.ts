@@ -1,5 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
+import { answerCache } from "../src/answerCache.ts";
 import { GoogleAuthError, type GoogleOAuth, type GoogleProfile, profileFromIdToken } from "../src/auth/google.ts";
 import type { Mail, Mailer } from "../src/auth/mailer.ts";
 import { travelPolicy } from "../scripts/samples.ts";
@@ -202,5 +205,64 @@ describe("ID token checks", () => {
     ["no subject", { sub: "" }],
   ])("rejects a token with %s", (_name, change) => {
     expect(() => profileFromIdToken(token({ ...good, ...change }), CLIENT, 1_900_000_000)).toThrow(GoogleAuthError);
+  });
+});
+
+describe("deleting an account", () => {
+  const tables = ["documents", "document_versions", "chunks", "sessions", "password_resets"];
+
+  it("removes the account and everything in it, and nothing of anyone else's", async () => {
+    const { agent, email, userId } = await signUp(ctx.app);
+    const other = await signUp(ctx.app);
+    await uploadAndWait(ctx, agent, await travelPolicy(1), "policy.pdf");
+    const otherDoc = await uploadAndWait(ctx, other.agent, await travelPolicy(2), "policy.pdf");
+    await agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" });
+    await request(ctx.app).post("/api/auth/forgot").send({ email }).expect(200);
+    expect((await agent.get("/api/auth/me")).body.hasPassword).toBe(true);
+
+    // Wrong confirmation or password: nothing happens.
+    const typo = await agent.post("/api/auth/account/delete").send({ confirmEmail: "someone@else.com", password: "correct horse battery" });
+    expect(typo.status).toBe(400);
+    expect(typo.body.error.fields.confirmEmail).toBeTruthy();
+    const wrong = await agent.post("/api/auth/account/delete").send({ confirmEmail: email, password: "wrong password" });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.error.code).toBe("wrong_password");
+    const noPassword = await agent.post("/api/auth/account/delete").send({ confirmEmail: email });
+    expect(noPassword.status).toBe(400);
+    expect(count("SELECT COUNT(*) n FROM users WHERE id = ?", userId)).toBe(1);
+
+    const res = await agent.post("/api/auth/account/delete").send({ confirmEmail: email.toUpperCase(), password: "correct horse battery" });
+    expect(res.status).toBe(204);
+
+    expect(count("SELECT COUNT(*) n FROM users WHERE id = ?", userId)).toBe(0);
+    for (const t of tables) expect(count(`SELECT COUNT(*) n FROM ${t} WHERE user_id = ?`, userId), t).toBe(0);
+    expect(count("SELECT COUNT(*) n FROM chunks_fts WHERE user_id = ?", userId)).toBe(0);
+    expect(fs.existsSync(path.join(ctx.dataDir, "uploads", userId))).toBe(false);
+    expect(answerCache.countFor(userId)).toBe(0);
+    expect((await agent.get("/api/auth/me")).status).toBe(401);
+    await request(ctx.app).post("/api/auth/login").send({ email, password: "correct horse battery" }).expect(401);
+    // The address is free to sign up again, to a new, empty account.
+    const fresh = request.agent(ctx.app);
+    await fresh.post("/api/auth/signup").send({ email, password: "another password" }).expect(201);
+    expect((await fresh.get("/api/documents")).body.documents).toEqual([]);
+
+    // The other user's account and documents are untouched.
+    expect((await other.agent.get("/api/auth/me")).status).toBe(200);
+    expect((await other.agent.get("/api/documents")).body.documents.map((d: { id: string }) => d.id)).toEqual([otherDoc.id]);
+  });
+
+  it("lets a Google-only account delete itself by confirming its email", async () => {
+    googleAccounts.set("code-del", { sub: "g-500", email: "leaving@example.com" });
+    const agent = request.agent(ctx.app);
+    const start = await agent.get("/api/auth/google");
+    const state = new URL(start.headers.location!).searchParams.get("state");
+    await agent.get(`/api/auth/google/callback?code=code-del&state=${state}`).expect(302);
+    expect((await agent.get("/api/auth/me")).body.hasPassword).toBe(false);
+    await agent.post("/api/auth/account/delete").send({ confirmEmail: "leaving@example.com" }).expect(204);
+    expect(count("SELECT COUNT(*) n FROM users WHERE email = 'leaving@example.com'")).toBe(0);
+  });
+
+  it("needs a session", async () => {
+    await request(ctx.app).post("/api/auth/account/delete").send({ confirmEmail: "a@example.com", password: "x" }).expect(401);
   });
 });

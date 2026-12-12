@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import type { DocumentListResponse, DocumentSummary, HealthResponse, User } from "@papertrail/shared";
+import type { DocumentListResponse, DocumentSummary, HealthResponse, MeResponse, User } from "@papertrail/shared";
+import { AccountDialog } from "@/components/AccountDialog";
 import { ChatPanel } from "@/components/ChatPanel";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { Logo, LogoMark } from "@/components/Logo";
@@ -13,6 +14,8 @@ import { ApiRequestError, api } from "@/lib/api";
 export default function Workspace() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [hasPassword, setHasPassword] = useState(true);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -32,9 +35,10 @@ export default function Workspace() {
   }, [router]);
 
   useEffect(() => {
-    api<{ user: User }>("/auth/me")
+    api<MeResponse>("/auth/me")
       .then((r) => {
         setUser(r.user);
+        setHasPassword(r.hasPassword);
         void refresh();
       })
       .catch((err) => {
@@ -107,23 +111,20 @@ export default function Workspace() {
         <Link href="/" aria-label="Papertrail home">
           <Logo small />
         </Link>
-        <div className="flex items-center gap-2 text-sm">
-          <span className="hidden items-center gap-2 rounded-full border border-stone-200 bg-white py-1 pl-1 pr-3 sm:inline-flex" title={user.email}>
-            <span aria-hidden="true" className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold uppercase text-white">
-              {user.email.slice(0, 1)}
-            </span>
-            <span className="max-w-[16rem] truncate text-stone-700">{user.email}</span>
-          </span>
+        <div className="flex items-center gap-1 text-sm sm:gap-2">
           <button
             type="button"
-            onClick={logout}
-            aria-label="Sign out"
-            title="Sign out"
-            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium text-stone-600 hover:bg-stone-100 hover:text-ink"
+            onClick={() => setAccountOpen(true)}
+            title="Your account"
+            aria-label="Your account"
+            className="inline-flex items-center gap-2 rounded-full border border-transparent p-1 transition-colors hover:border-stone-200 hover:bg-white sm:border-stone-200 sm:bg-white sm:pr-3"
           >
-            <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-xs font-semibold uppercase text-white sm:hidden">
+            <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-accent text-xs font-semibold uppercase text-white sm:h-6 sm:w-6">
               {user.email.slice(0, 1)}
             </span>
+            <span className="hidden max-w-[16rem] truncate text-stone-700 sm:inline">{user.email}</span>
+          </button>
+          <button type="button" onClick={logout} className="rounded-lg px-2.5 py-1.5 font-medium text-stone-600 hover:bg-stone-100 hover:text-ink">
             Sign out
           </button>
         </div>
@@ -179,6 +180,16 @@ export default function Workspace() {
           <ChatPanel documents={documents} docsById={docsById} onUpload={startUpload} />
         </div>
       </main>
+
+      <AccountDialog
+        open={accountOpen}
+        user={user}
+        hasPassword={hasPassword}
+        documentCount={documents.length}
+        onClose={() => setAccountOpen(false)}
+        onSignOut={logout}
+        onDeleted={() => router.replace("/?deleted=1")}
+      />
     </div>
   );
 }

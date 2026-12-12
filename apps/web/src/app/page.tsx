@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DeletedNotice } from "@/components/DeletedNotice";
 import { Logo, LogoMark } from "@/components/Logo";
 
 export const metadata = {
@@ -72,6 +73,7 @@ function AnswerPreview() {
 export default function Home() {
   return (
     <div className="min-h-screen overflow-x-hidden">
+      <DeletedNotice />
       <header className="mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
         <Logo small />
         <nav className="flex items-center gap-2 text-sm font-medium">

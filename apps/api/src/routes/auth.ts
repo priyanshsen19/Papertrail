@@ -2,11 +2,21 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
-import { credentialsSchema, forgotPasswordSchema, resetPasswordSchema, type User } from "@papertrail/shared";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+  credentialsSchema,
+  deleteAccountSchema,
+  forgotPasswordSchema,
+  type MeResponse,
+  resetPasswordSchema,
+  type User,
+} from "@papertrail/shared";
 import { type GoogleOAuth, GoogleAuthError, pkcePair } from "../auth/google.ts";
 import type { Mailer } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
-import { type DB, now } from "../db.ts";
+import { type DB, checkpoint, deleteUserDocuments, now } from "../db.ts";
+import { removeFiles } from "../ingest.ts";
 import { HttpError, parseBody } from "../http.ts";
 import { logEvent } from "../log.ts";
 
@@ -288,7 +298,42 @@ export function authRouter(db: DB, config: Config, opts: AuthOptions) {
   });
 
   router.get("/me", requireAuth, (req, res) => {
-    res.json({ user: currentUser(req) });
+    const user = currentUser(req);
+    const row = db.prepare<[string], { password_hash: string }>("SELECT password_hash FROM users WHERE id = ?").get(user.id);
+    res.json({ user, hasPassword: !!row?.password_hash } satisfies MeResponse);
+  });
+
+  // ------------------------------------------------------------ delete account
+
+  /**
+   * Delete the account and everything in it: documents (files, versions,
+   * chunks, index rows, cached answers), sessions and reset links. Only this
+   * user's rows are touched; the user row's foreign keys cascade the rest.
+   */
+  router.post("/account/delete", limiter, requireAuth, async (req, res) => {
+    const user = currentUser(req);
+    const { confirmEmail, password } = parseBody(deleteAccountSchema, req.body);
+    // 400s, not 401s: a 401 would send the browser to the sign-in page.
+    if (confirmEmail !== user.email.toLowerCase()) {
+      throw new HttpError(400, "confirm_mismatch", "Type your email exactly as shown to confirm.", {
+        confirmEmail: "This doesn't match your account's email.",
+      });
+    }
+    const row = db.prepare<[string], { password_hash: string }>("SELECT password_hash FROM users WHERE id = ?").get(user.id);
+    if (row?.password_hash && !(password && (await bcrypt.compare(password, row.password_hash)))) {
+      throw new HttpError(400, "wrong_password", "That password isn't right.", { password: "That password isn't right." });
+    }
+    const { files } = db.transaction(() => {
+      const removed = deleteUserDocuments(db, user.id);
+      db.prepare("DELETE FROM users WHERE id = ?").run(user.id);
+      return removed;
+    })();
+    await removeFiles(config.dataDir, files);
+    await fs.rm(path.join(config.dataDir, "uploads", user.id), { recursive: true, force: true });
+    checkpoint(db);
+    logEvent("account-deleted", { user: user.id, documents_files: files.length });
+    res.clearCookie(SESSION_COOKIE, { path: "/" });
+    res.status(204).end();
   });
 
   return router;

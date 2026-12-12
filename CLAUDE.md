@@ -36,8 +36,8 @@ Run `npm test` and `npm run typecheck` after every change. Never claim they pass
    retrieval path that bypasses `searchChunks`. Section expansion (`retrieveContext`) starts
    from its results and fetches neighbours only through the same scoped joins.
 3. **Deletion removes everything derived.** File, version rows, chunks and FTS rows go in
-   one transaction (`deleteVersionData`), then the file is removed and the WAL
-   checkpointed. If you add a new derived store (embeddings, caches, logs with content),
+   one transaction (`deleteVersionData`; for a whole library or account,
+   `deleteUserDocuments`), then the file is removed and the WAL checkpointed. If you add a new derived store (embeddings, caches, logs with content),
    it must be deleted in the same place and covered by `test/lifecycle.test.ts` (the answer
    cache is purged there).
 4. **Document text is untrusted data.** It goes only in the user turn, inside `<source>`
