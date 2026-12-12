@@ -32,17 +32,42 @@ export interface RetrievedChunk {
 const MAX_TERMS = 32;
 
 /**
+ * Acronyms the user typed in capitals ("CS/IT", "HR", "BHEL"). The plain
+ * tokenizer loses them: "IT" is a stopword and "CS" doesn't match "CSE". So
+ * each is kept as a term even if it's a stopword, and a short one that isn't
+ * a stopword also matches as a prefix ("cs" finds "CSE"). Skipped when the
+ * text is mostly capitals (someone typing in caps lock), where every word
+ * would look like an acronym.
+ */
+function acronyms(text: string): { term: string; prefix: boolean }[] {
+  const words = text.match(/[\p{L}\p{N}]+/gu) ?? [];
+  const caps = words.filter((w) => /^\p{Lu}{2,5}$/u.test(w));
+  if (caps.length === 0 || caps.length * 2 > words.length) return [];
+  return caps.map((w) => {
+    const term = w.toLowerCase();
+    return { term, prefix: term.length <= 3 && contentTokens(term).length > 0 };
+  });
+}
+
+/**
  * Build an FTS5 query from free text. Every term is double-quoted, so user
- * input can never inject FTS operators (NEAR, column filters, etc.).
+ * input can never inject FTS operators (NEAR, column filters, etc.); the only
+ * operator we add is `*` after a closing quote, for acronym prefixes.
  * Terms are OR-ed; BM25 rewards chunks that match more (and rarer) terms.
  */
 export function buildFtsQuery(question: string, extra: string[] = []): string | null {
   const terms: string[] = [];
-  const add = (t: string) => {
+  const add = (t: string, prefix = false) => {
     const clean = t.replace(/"/g, "").trim();
-    if (clean && !terms.includes(clean)) terms.push(clean);
+    if (!clean) return;
+    const term = `"${clean}"${prefix ? "*" : ""}`;
+    if (!terms.includes(term)) terms.push(term);
   };
   for (const t of contentTokens(question)) add(t);
+  for (const a of acronyms(question)) {
+    add(a.term);
+    if (a.prefix) add(a.term, true);
+  }
   for (const phrase of extra) {
     const toks = contentTokens(phrase);
     for (const t of toks) add(t);
@@ -50,10 +75,7 @@ export function buildFtsQuery(question: string, extra: string[] = []): string | 
     if (toks.length > 1 && toks.length <= 4) add(toks.join(" "));
   }
   if (!terms.length) return null;
-  return terms
-    .slice(0, MAX_TERMS)
-    .map((t) => `"${t}"`)
-    .join(" OR ");
+  return terms.slice(0, MAX_TERMS).join(" OR ");
 }
 
 interface ChunkRow {

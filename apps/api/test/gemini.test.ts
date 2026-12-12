@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AskResponse } from "@papertrail/shared";
 import { answerCache } from "../src/answerCache.ts";
-import { type GeminiClient, GeminiModel } from "../src/llm/gemini.ts";
+import { type GeminiClient, GeminiModel, quotaInfo } from "../src/llm/gemini.ts";
 import { ModelError } from "../src/llm/types.ts";
 import { travelPolicy } from "../scripts/samples.ts";
 import { makeTestApp, signUp, uploadAndWait } from "./helpers.ts";
@@ -202,5 +202,29 @@ describe("Gemini thinking level", () => {
     await model.answer("q", []);
     const levels = calls.map((c) => (c.config.thinkingConfig as { thinkingLevel?: string } | undefined)?.thinkingLevel ?? "none");
     expect(levels).toEqual(["MINIMAL", "LOW", "LOW", "LOW"]);
+  });
+});
+
+describe("Gemini rate limits", () => {
+  it("skips the optional rewrite for a while after a 429, but still tries the answer", async () => {
+    const { ApiError } = await import("@google/genai");
+    let limited = true;
+    const { client, calls } = fakeClient((p) => {
+      if (limited) throw new ApiError({ status: 429, message: "Resource has been exhausted" });
+      return p.model === "query-model" ? json({ query: "q", keywords: [] }) : json({ status: "insufficient_evidence", answer: "Not stated.", citations: [] });
+    });
+    const model = new GeminiModel("k", "answer-model", "query-model", client);
+    await expect(model.rewriteQuery("q", [])).rejects.toMatchObject({ status: 503 });
+    limited = false;
+    // Within the cooldown: no rewrite request is sent at all; the answer still is.
+    await expect(model.rewriteQuery("q", [])).rejects.toMatchObject({ status: 503 });
+    await model.answer("q", []);
+    expect(calls.map((c) => c.model)).toEqual(["query-model", "answer-model"]);
+  });
+
+  it("reads only the quota kind and retry delay from a 429 message", () => {
+    expect(quotaInfo('quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" ... retryDelay: "39.5s"')).toEqual({ quota: "per-day", retry: "40s" });
+    expect(quotaInfo("GenerateRequestsPerMinutePerProjectPerModel-FreeTier")).toEqual({ quota: "per-minute" });
+    expect(quotaInfo("Resource has been exhausted")).toEqual({});
   });
 });

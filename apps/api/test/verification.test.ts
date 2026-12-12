@@ -53,6 +53,22 @@ describe("citation verification", () => {
     expect(out.notes[0]).toMatch(/withheld/);
   });
 
+  it("counts failed citations, not extra quotes from an already-cited passage", () => {
+    const raw: ModelAnswer = {
+      status: "answered",
+      answer: "Notice is 90 days and early termination has a fee [S1].",
+      citations: [
+        { source_id: "S1", quote: "terminate the agreement with 90 days written notice" },
+        { source_id: "S1", quote: "Early termination incurs a fee." },
+        { source_id: "S1", quote: "termination is free of charge" },
+      ],
+    };
+    const check = { rejected: 0 };
+    const out = verifyAnswer(raw, [chunk(passage)], check);
+    expect(out.citations).toHaveLength(1);
+    expect(check.rejected).toBe(1);
+  });
+
   it("rejects citations to passages that were not retrieved", () => {
     const raw: ModelAnswer = {
       status: "answered",

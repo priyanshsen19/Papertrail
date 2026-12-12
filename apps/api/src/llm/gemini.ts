@@ -42,6 +42,7 @@ export class GeminiModel implements AnswerModel {
   private client: GeminiClient;
   /** Thinking levels this model rejected; not sent again. */
   private rejectedLevels = new Set<ThinkingLevel>();
+  private rateLimitedUntil = 0;
 
   constructor(
     apiKey: string,
@@ -63,6 +64,12 @@ export class GeminiModel implements AnswerModel {
   }
 
   async rewriteQuery(question: string, previousQuestions: string[]): Promise<QueryRewrite> {
+    // Rate-limited recently: the rewrite is optional (retrieval falls back to the
+    // raw question), so leave the remaining quota for the answer itself.
+    if (Date.now() < this.rateLimitedUntil) {
+      logEvent("llm", { provider: "gemini", model: this.queryModel, phase: "rewrite", time: "0.0s", outcome: "skipped", reason: "rate-limited" });
+      throw new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503);
+    }
     const out = await this.generate(this.queryModel, REWRITE_SYSTEM_PROMPT, buildRewriteUserMessage(question, previousQuestions), REWRITE_JSON_SCHEMA, RewriteSchema, 2000, this.timeouts.rewriteMs);
     return { query: out.query, keywords: out.keywords.slice(0, 10) };
   }
@@ -121,7 +128,9 @@ export class GeminiModel implements AnswerModel {
       }
     } catch (err) {
       const e = toModelError(err);
-      logEvent("llm", { provider: "gemini", model, phase, time: secondsSince(started), outcome: e.status === 504 ? "timeout" : `error-${e.status}`, reason: errorKind(err) });
+      const quota = err instanceof ApiError && err.status === 429 ? quotaInfo(err.message) : {};
+      if (err instanceof ApiError && err.status === 429) this.rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+      logEvent("llm", { provider: "gemini", model, phase, time: secondsSince(started), outcome: e.status === 504 ? "timeout" : `error-${e.status}`, reason: errorKind(err), ...quota });
       throw e;
     }
     if (!res) throw new ModelError("The answer service returned an error. Please try again.");
@@ -154,6 +163,24 @@ export class GeminiModel implements AnswerModel {
 }
 
 /** A short, content-free label for a failure: HTTP status class or error type, never the message. */
+/** After a 429, how long the optional rewrite call is skipped. */
+export const RATE_LIMIT_COOLDOWN_MS = 60_000;
+
+/**
+ * Which Gemini quota ran out, from the 429 body: per-minute limits pass in a
+ * minute, per-day ones don't. Only Google's quota names and the suggested
+ * delay are read from the message; nothing else of it is logged.
+ */
+export function quotaInfo(message: string): { quota?: string; retry?: string } {
+  const out: { quota?: string; retry?: string } = {};
+  const id = /PerDay|PerMinute|PerHour/.exec(message)?.[0];
+  if (id) out.quota = id === "PerDay" ? "per-day" : id === "PerHour" ? "per-hour" : "per-minute";
+  else if (/free.?tier/i.test(message)) out.quota = "free-tier";
+  const retry = /retry(?:Delay)?[^0-9]{0,12}([0-9]+(?:\.[0-9]+)?)s/i.exec(message)?.[1];
+  if (retry) out.retry = `${Math.round(Number(retry))}s`;
+  return out;
+}
+
 function errorKind(err: unknown): string {
   if (err instanceof ApiError) return `http-${err.status}`;
   if (err instanceof ModelError) return err.status === 504 ? "time-limit" : `model-${err.status}`;

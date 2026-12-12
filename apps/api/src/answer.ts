@@ -170,9 +170,10 @@ async function retrieveAndAnswer(
     throw err;
   }
   trace.answer = `ok/${secondsSince(started)}`;
-  const verified = verifyAnswer(raw, chunks);
+  const check = { rejected: 0 };
+  const verified = verifyAnswer(raw, chunks, check);
   trace.citations = verified.citations.length;
-  trace.dropped = Math.max(0, raw.citations.length - verified.citations.length);
+  trace.dropped = check.rejected;
   return { rewriteOk, response: { ...verified, mode: model.mode, searchedDocuments: ready, cached: false } };
 }
 
@@ -195,7 +196,15 @@ export function quoteOccursIn(quote: string, passage: string): boolean {
   return true;
 }
 
-export function verifyAnswer(raw: ModelAnswer, chunks: RetrievedChunk[]): Omit<AskResponse, "mode" | "searchedDocuments" | "cached"> {
+/**
+ * `check.rejected` receives the number of citations that failed verification
+ * (a second quote from an already-cited passage is not a failure).
+ */
+export function verifyAnswer(
+  raw: ModelAnswer,
+  chunks: RetrievedChunk[],
+  check: { rejected: number } = { rejected: 0 },
+): Omit<AskResponse, "mode" | "searchedDocuments" | "cached"> {
   const byLabel = new Map(chunks.map((c, i) => [`S${i + 1}`, c]));
   const citations = new Map<string, Citation>();
   let rejected = 0;
@@ -221,6 +230,8 @@ export function verifyAnswer(raw: ModelAnswer, chunks: RetrievedChunk[]): Omit<A
       containsInstructionLikeText: chunk.instructionLike,
     });
   }
+
+  check.rejected = rejected;
 
   const notes: string[] = [];
   // Remove [S#] markers that don't point at a verified citation.

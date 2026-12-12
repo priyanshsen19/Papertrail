@@ -67,7 +67,14 @@ describe("helpers", () => {
 
   it("builds an FTS query that cannot inject operators", () => {
     const q = buildFtsQuery('what about NEAR("x" y) OR text:secret*', ["notice period"]);
-    expect(q).toBe('"near" OR "text" OR "secret" OR "notice" OR "period" OR "notice period"');
+    expect(q).toBe('"near" OR "text" OR "secret" OR "or" OR "notice" OR "period" OR "notice period"');
     expect(buildFtsQuery("what is the?")).toBeNull();
+  });
+
+  it("keeps acronyms typed in capitals, as prefixes when short", () => {
+    // "IT" is a stopword and "CS" alone doesn't match "CSE".
+    expect(buildFtsQuery("Syllabus for CS/IT graduates")).toBe('"syllabus" OR "cs" OR "graduates" OR "cs"* OR "it"');
+    // Caps lock is not a sentence full of acronyms.
+    expect(buildFtsQuery("WHAT IS THE NOTICE PERIOD")).toBe('"notice" OR "period"');
   });
 });
