@@ -60,7 +60,7 @@ export class GeminiModel implements AnswerModel {
     // for minutes. Keep retries short; withTimeout bounds the total anyway.
     this.client =
       client ??
-      (new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 3, maxDelay: 4 } } }) as unknown as GeminiClient);
+      (new GoogleGenAI({ apiKey, httpOptions: { retryOptions: { attempts: 3, maxDelay: 4 }, fetch: loggedFetch } }) as unknown as GeminiClient);
   }
 
   async rewriteQuery(question: string, previousQuestions: string[]): Promise<QueryRewrite> {
@@ -163,6 +163,28 @@ export class GeminiModel implements AnswerModel {
 }
 
 /** A short, content-free label for a failure: HTTP status class or error type, never the message. */
+/**
+ * The SDK retries rate limits and overload errors on its own, invisibly: a
+ * call that "timed out" may really have been three refused attempts. This
+ * wraps fetch to log every HTTP attempt: model, status and time until the
+ * response headers (for generateContent, roughly when generation finished).
+ * The URL, headers and bodies are never logged.
+ */
+export const loggedFetch: typeof fetch = async (input, init) => {
+  const started = Date.now();
+  const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  const model = /\/models\/([\w.-]+):/.exec(url)?.[1] ?? "-";
+  try {
+    const res = await fetch(input, init);
+    logEvent("llm-http", { provider: "gemini", model, status: res.status, time: secondsSince(started) });
+    return res;
+  } catch (err) {
+    const aborted = err instanceof Error && err.name === "AbortError";
+    logEvent("llm-http", { provider: "gemini", model, status: aborted ? "aborted" : "network-error", time: secondsSince(started) });
+    throw err;
+  }
+};
+
 /** After a 429, how long the optional rewrite call is skipped. */
 export const RATE_LIMIT_COOLDOWN_MS = 60_000;
 

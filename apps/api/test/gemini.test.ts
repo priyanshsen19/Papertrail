@@ -239,3 +239,42 @@ describe("Gemini rate limits", () => {
     expect(quotaInfo("Resource has been exhausted")).toEqual({});
   });
 });
+
+describe("Gemini HTTP attempts", () => {
+  it("logs every attempt the SDK makes, including its silent retries, without the key or URL", async () => {
+    const http = await import("node:http");
+    const { GoogleGenAI } = await import("@google/genai");
+    const { loggedFetch } = await import("../src/llm/gemini.ts");
+    const { setLogSink } = await import("../src/log.ts");
+    let hits = 0;
+    const server = http.createServer((_req, res) => {
+      hits++;
+      if (hits < 3) {
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { code: 503, message: "The model is overloaded.", status: "UNAVAILABLE" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ query: "q", keywords: [] }) }] }, finishReason: "STOP" }] }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    const lines: string[] = [];
+    const restore = setLogSink((l) => lines.push(l));
+    try {
+      const sdk = new GoogleGenAI({
+        apiKey: "SECRETKEY123",
+        httpOptions: { baseUrl: `http://127.0.0.1:${port}`, retryOptions: { attempts: 3, initialDelay: 0.01, maxDelay: 0.02 }, fetch: loggedFetch },
+      });
+      const model = new GeminiModel("SECRETKEY123", "m", "query-model", sdk as unknown as GeminiClient, undefined, null);
+      await model.rewriteQuery("q", []);
+    } finally {
+      setLogSink(restore);
+      server.close();
+    }
+    const attempts = lines.filter((l) => l.startsWith("llm-http "));
+    expect(attempts.map((l) => /status=(\S+)/.exec(l)![1])).toEqual(["503", "503", "200"]);
+    expect(attempts[0]).toContain("model=query-model");
+    expect(lines.join("\n")).not.toMatch(/SECRETKEY123|127\.0\.0\.1/);
+  });
+});
