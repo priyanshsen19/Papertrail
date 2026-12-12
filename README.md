@@ -59,7 +59,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 95 API tests (offline, no key needed) |
+| `npm test` | 109 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -87,11 +87,28 @@ Papertrail needs **one long-running server** (SQLite, uploaded files and a backg
 
 Behind a hosting proxy, set `TRUST_PROXY` so rate limits see each visitor's IP (the Space sets `loopback, uniquelocal`).
 
+### Sign-in options: Google and "Forgot password"
+
+Both are optional and off until configured. The sign-in page only shows what the server has set up, and the startup log says which are on (`sign-in google=on password_reset=on public_url=…`). Both need **`PUBLIC_URL`**, the address people open the app at (e.g. `https://property-chowder-tiptop.ngrok-free.dev`). Reset links and the Google return address are built from it, never from the request's `Host` header.
+
+**Google sign-in** (Google Cloud Console, <https://console.cloud.google.com>):
+
+1. Pick or create a project.
+2. **APIs & Services → OAuth consent screen** (newer consoles call it **Google Auth Platform → Branding / Audience**). Choose **External**, then enter the app name "Papertrail", a support email and a developer contact email. Scopes: only `openid` and `email`, which need no review. While the app is in **Testing**, only the accounts listed under **Test users** can sign in; **Publish app** lets anyone with a Google account in.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**, type **Web application**.
+   - **Authorized JavaScript origins:** your `PUBLIC_URL`, e.g. `https://property-chowder-tiptop.ngrok-free.dev`, and `http://localhost:3000` for local use.
+   - **Authorized redirect URIs:** `PUBLIC_URL` + `/api/auth/google/callback`, e.g. `https://property-chowder-tiptop.ngrok-free.dev/api/auth/google/callback`, and `http://localhost:3000/api/auth/google/callback`.
+4. Copy the client ID and secret into `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, set `PUBLIC_URL`, and restart. The redirect URI must match `PUBLIC_URL` exactly (scheme, host, no trailing slash), or Google answers `redirect_uri_mismatch`. A `trycloudflare.com` URL changes on every restart, so each new one would have to be added again; a fixed domain avoids that.
+
+How it behaves: the flow runs on the server (authorization code + PKCE + a one-time `state` cookie), so the client secret never reaches the browser. Only a Google-verified email is accepted. A Google sign-in with the same email as an existing password account signs in to *that* account; because signup never proved ownership of the address, that account's password is cleared and its other sessions are signed out (the owner can set a new password with "Forgot password").
+
+**Forgot password** needs a mail server. With Gmail: turn on 2-Step Verification, create an app password at <https://myaccount.google.com/apppasswords>, then set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<your Gmail>` and `SMTP_PASS=<the 16-character app password>`. Reset links work once, for 30 minutes. Only a hash of the token is stored, and the token travels in the URL fragment, so it's never sent to a server or in a `Referer`. Asking for a link answers the same whether or not the account exists, and each account gets at most 3 emails an hour. A reset signs out every other session.
+
 ---
 
 ## What you can do
 
-1. **Sign up / sign in** with email and password.
+1. **Sign up / sign in** with email and password, or with Google; reset a forgotten password by email (both optional, see [Sign-in options](#sign-in-options-google-and-forgot-password)).
 2. **Upload** PDFs (primary), Markdown or plain text — drag and drop or pick files, with upload progress. Each document shows **Processing → Ready** or **Failed** with the reason ("This looks like a scanned PDF, and OCR isn't supported yet"), plus warnings for partial problems ("Page 2 had no selectable text and can't be searched").
 3. **Ask** in plain language, across all documents or one. With a model configured, follow-ups work too ("what about Berlin?"): earlier questions (never earlier answers) are used to rewrite the search.
 4. **Read the answer with sources.** Inline `[S1]` markers open the source card: document, version, page, section, the exact quote, and the full retrieved passage with the quote highlighted, plus a link that opens the PDF at that page.
@@ -221,7 +238,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 95 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 109 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -234,6 +251,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
 - **Logs:** each question's line carries every step's timing and counts, and nothing a user typed or uploaded ever appears in the logs.
 - **Context and cache:** a whole matching section reaches the model in order, without other users' or replaced versions' passages; repeat questions skip the model, a replaced document forces a fresh answer, another user never gets a cached answer, failures aren't cached, and deleting a document empties the user's cache.
+- **Accounts:** a reset link is built from `PUBLIC_URL` even when the request's `Host` is forged, works once, expires, signs out old sessions and is throttled per account; unknown emails get the same reply and no email. Google sign-in (fake Google) creates an account, rejects a forged or missing `state`, links by verified email while clearing the old password and sessions, and a Google user sees only their own documents; ID tokens with the wrong issuer, audience, expiry or an unverified email are refused.
 - **Behind a hosting proxy:** with `TRUST_PROXY`, each visitor gets their own sign-in rate limit, and forged `X-Forwarded-For` entries can't dodge it.
 
 I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above. The Hugging Face Space image was built and run locally as uid 1000 on port 7860 behind simulated proxy headers: signup, upload, a cited answer, per-visitor rate limits and the cross-site check all worked. It has not yet run on Hugging Face itself.
@@ -256,6 +274,7 @@ I also drove the full journey in a real browser (Playwright, against `npm start`
 ```
 apps/api/src
   app.ts              Express app: security headers, Origin check, routes
+  auth/               google.ts (OAuth + PKCE, ID-token checks), mailer.ts (SMTP)
   routes/             auth.ts, documents.ts (upload/replace/restore/delete/download), chat.ts
   extract/            pdf.ts (layout + tables + diagnostics), text.ts, index.ts (type detection)
   chunking.ts         page-aware, table-aware chunking
@@ -278,10 +297,13 @@ All under `/api`, JSON, cookie session. Private routes return 401 without a sess
 | Method | Path | |
 |---|---|---|
 | POST | `/auth/signup`, `/auth/login`, `/auth/logout` · GET `/auth/me` | session |
+| POST | `/auth/forgot` `{email}` · `/auth/reset` `{token, password}` | password reset by email |
+| GET | `/auth/google` → Google → `/auth/google/callback` | Google sign-in |
 | GET | `/documents` · `/documents/:id` · `/documents/:id/file` | list / one / original file |
 | POST | `/documents` (multipart `file`) | upload → 202 `processing` |
 | POST | `/documents/:id/versions` (multipart `file`) | replace → 202 |
 | POST | `/documents/:id/restore` | after a failed replacement |
 | DELETE | `/documents/:id` | delete everything |
+| DELETE | `/documents` | delete all of the user's documents |
 | POST | `/chat/ask` `{question, documentIds?, previousQuestions?}` | answer + citations |
 | GET | `/health` | mode, limits |

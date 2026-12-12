@@ -2,14 +2,24 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { rateLimit } from "express-rate-limit";
-import { credentialsSchema, type User } from "@papertrail/shared";
+import { credentialsSchema, forgotPasswordSchema, resetPasswordSchema, type User } from "@papertrail/shared";
+import { type GoogleOAuth, GoogleAuthError, pkcePair } from "../auth/google.ts";
+import type { Mailer } from "../auth/mailer.ts";
 import type { Config } from "../config.ts";
 import { type DB, now } from "../db.ts";
 import { HttpError, parseBody } from "../http.ts";
+import { logEvent } from "../log.ts";
 
 export const SESSION_COOKIE = "pt_session";
 const SESSION_DAYS = 7;
 const BCRYPT_ROUNDS = 12;
+/** Holds the OAuth state and PKCE verifier between the redirect to Google and the callback. */
+const OAUTH_COOKIE = "pt_oauth";
+const OAUTH_COOKIE_PATH = "/api/auth/google";
+const OAUTH_MINUTES = 10;
+const RESET_MINUTES = 30;
+/** Reset emails per account per hour, so the form can't be used to flood someone's inbox. */
+const RESETS_PER_HOUR = 3;
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -47,7 +57,19 @@ export function currentUser(req: Request): User {
   return req.user;
 }
 
-export function authRouter(db: DB, config: Config, opts: { rateLimit: boolean }) {
+export interface AuthOptions {
+  rateLimit: boolean;
+  /** Sends reset links; null when no mail server is configured ("Forgot password" is then off). */
+  mailer: Mailer | null;
+  /** Google sign-in; null when GOOGLE_CLIENT_ID/SECRET are not set. */
+  google: GoogleOAuth | null;
+}
+
+const sameText = (a: string, b: string) =>
+  a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+export function authRouter(db: DB, config: Config, opts: AuthOptions) {
+  const { mailer, google } = opts;
   const router = Router();
 
   const limiter = rateLimit({
@@ -108,7 +130,8 @@ export function authRouter(db: DB, config: Config, opts: { rateLimit: boolean })
         "SELECT id, email, password_hash FROM users WHERE email = ?",
       )
       .get(email);
-    const ok = await bcrypt.compare(password, row?.password_hash ?? dummyHash);
+    // Google-only accounts have no password (''): compare against the dummy so they fail the same way.
+    const ok = await bcrypt.compare(password, row?.password_hash || dummyHash);
     if (!row || !ok) throw new HttpError(401, "invalid_credentials", "Email or password is incorrect.");
     startSession(res, row.id);
     res.json({ user: { id: row.id, email: row.email } satisfies User });
@@ -119,6 +142,148 @@ export function authRouter(db: DB, config: Config, opts: { rateLimit: boolean })
     if (typeof token === "string") db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
     res.clearCookie(SESSION_COOKIE, { path: "/" });
     res.status(204).end();
+  });
+
+  // ------------------------------------------------------------ password reset
+
+  router.post("/forgot", limiter, (req, res) => {
+    if (!mailer) throw new HttpError(404, "not_available", "Password reset by email isn't set up on this server.");
+    const { email } = parseBody(forgotPasswordSchema, req.body);
+    const user = db.prepare<[string], { id: string; email: string }>("SELECT id, email FROM users WHERE email = ?").get(email);
+    if (user) {
+      db.prepare("DELETE FROM password_resets WHERE expires_at <= ?").run(now());
+      const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+      const recent = (
+        db.prepare("SELECT COUNT(*) AS n FROM password_resets WHERE user_id = ? AND created_at > ?").get(user.id, hourAgo) as { n: number }
+      ).n;
+      if (recent >= RESETS_PER_HOUR) {
+        logEvent("auth-reset", { outcome: "throttled", user: user.id });
+      } else {
+        const token = crypto.randomBytes(32).toString("base64url");
+        const expires = new Date(Date.now() + RESET_MINUTES * 60_000).toISOString();
+        db.prepare("INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
+          hashToken(token),
+          user.id,
+          now(),
+          expires,
+        );
+        // Built from the configured address, never the Host header: a forged
+        // Host would otherwise mail a link to someone else's site.
+        const link = `${config.publicUrl}/reset-password#token=${token}`;
+        // Not awaited: the reply must take the same time whether or not the account exists.
+        mailer
+          .send({
+            to: user.email,
+            subject: "Reset your Papertrail password",
+            text: [
+              "Someone (hopefully you) asked to reset the password for your Papertrail account.",
+              "",
+              `Set a new password here. The link works once, for ${RESET_MINUTES} minutes:`,
+              link,
+              "",
+              "If you didn't ask for this, ignore this email; your password stays the same.",
+            ].join("\n"),
+          })
+          .then(
+            () => logEvent("auth-reset", { outcome: "sent", user: user.id }),
+            (err: unknown) => logEvent("auth-reset", { outcome: "send-failed", user: user.id, reason: err instanceof Error ? err.name : "error" }),
+          );
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  router.post("/reset", limiter, async (req, res) => {
+    const { token, password } = parseBody(resetPasswordSchema, req.body);
+    // Delete-and-return in one statement: a link can be used once, even by two requests at the same moment.
+    const row = db
+      .prepare<[string, string], { user_id: string }>(
+        "DELETE FROM password_resets WHERE token_hash = ? AND expires_at > ? RETURNING user_id",
+      )
+      .get(hashToken(token), now());
+    if (!row) {
+      throw new HttpError(400, "invalid_token", "This reset link has expired or was already used. Ask for a new one.");
+    }
+    const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    db.transaction(() => {
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, row.user_id);
+      db.prepare("DELETE FROM password_resets WHERE user_id = ?").run(row.user_id);
+      // Whoever knew the old password is signed out everywhere.
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(row.user_id);
+    })();
+    logEvent("auth-reset", { outcome: "password-changed", user: row.user_id });
+    const user = db.prepare<[string], User>("SELECT id, email FROM users WHERE id = ?").get(row.user_id)!;
+    startSession(res, user.id);
+    res.json({ user: { id: user.id, email: user.email } satisfies User });
+  });
+
+  // ------------------------------------------------------------ Google sign-in
+
+  const googleCookie = { httpOnly: true, sameSite: "lax" as const, secure: config.cookieSecure, path: OAUTH_COOKIE_PATH };
+
+  router.get("/google", limiter, (_req, res) => {
+    if (!google) throw new HttpError(404, "not_available", "Google sign-in isn't set up on this server.");
+    const state = crypto.randomBytes(24).toString("base64url");
+    const { verifier, challenge } = pkcePair();
+    res.cookie(OAUTH_COOKIE, `${state}.${verifier}`, { ...googleCookie, maxAge: OAUTH_MINUTES * 60_000 });
+    res.redirect(302, google.authorizeUrl(state, challenge));
+  });
+
+  router.get("/google/callback", limiter, async (req, res) => {
+    if (!google) throw new HttpError(404, "not_available", "Google sign-in isn't set up on this server.");
+    const fail = (reason: string) => {
+      logEvent("auth-google", { outcome: "failed", reason });
+      res.redirect(302, "/login?error=google");
+    };
+    const saved: unknown = req.cookies?.[OAUTH_COOKIE];
+    res.clearCookie(OAUTH_COOKIE, googleCookie);
+    const { code, state, error } = req.query;
+    if (typeof error === "string") return fail(error === "access_denied" ? "cancelled" : "google-error");
+    if (typeof saved !== "string" || typeof state !== "string" || typeof code !== "string") return fail("missing-state");
+    const [savedState, verifier] = saved.split(".");
+    if (!savedState || !verifier || !sameText(savedState, state)) return fail("state-mismatch");
+
+    let profile;
+    try {
+      profile = await google.profile(code, verifier);
+    } catch (err) {
+      return fail(err instanceof GoogleAuthError ? err.message.replace(/\s+/g, "-") : "token-exchange");
+    }
+
+    const userId = db.transaction((): string | null => {
+      const linked = db.prepare<[string], { id: string }>("SELECT id FROM users WHERE google_sub = ?").get(profile.sub);
+      if (linked) return linked.id;
+      const byEmail = db
+        .prepare<[string], { id: string; password_hash: string; google_sub: string | null }>(
+          "SELECT id, password_hash, google_sub FROM users WHERE email = ?",
+        )
+        .get(profile.email);
+      if (byEmail) {
+        // Already linked to a different Google account with this address: don't guess.
+        if (byEmail.google_sub) return null;
+        // Google has proved this person owns the address; the existing account's
+        // password was never checked against it, and may have been set by someone
+        // else who signed up first. So the password is cleared and every session
+        // signed out; the owner can set a new one with "Forgot password".
+        db.prepare("UPDATE users SET google_sub = ?, password_hash = '' WHERE id = ?").run(profile.sub, byEmail.id);
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").run(byEmail.id);
+        db.prepare("DELETE FROM password_resets WHERE user_id = ?").run(byEmail.id);
+        logEvent("auth-google", { outcome: "linked", user: byEmail.id, password_cleared: byEmail.password_hash !== "" });
+        return byEmail.id;
+      }
+      const id = crypto.randomUUID();
+      db.prepare("INSERT INTO users (id, email, password_hash, google_sub, created_at) VALUES (?, ?, '', ?, ?)").run(
+        id,
+        profile.email,
+        profile.sub,
+        now(),
+      );
+      logEvent("auth-google", { outcome: "created", user: id });
+      return id;
+    })();
+    if (!userId) return fail("email-linked-to-other-google-account");
+    startSession(res, userId);
+    res.redirect(302, "/app");
   });
 
   router.get("/me", requireAuth, (req, res) => {

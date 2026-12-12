@@ -18,6 +18,11 @@ const server = app.listen(config.port, "127.0.0.1", () => {
     by: model.mode === "llm" ? label : "extractive (no GEMINI_API_KEY or ANTHROPIC_API_KEY set): verbatim passages only",
     verified: true,
   });
+  logEvent("sign-in", {
+    google: config.googleClientId && config.googleClientSecret ? "on" : "off (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)",
+    password_reset: config.smtp ? "on" : "off (set SMTP_HOST, SMTP_USER, SMTP_PASS)",
+    public_url: config.publicUrl,
+  });
 });
 
 function shutdown() {

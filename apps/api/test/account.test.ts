@@ -1,0 +1,195 @@
+import request from "supertest";
+import { afterAll, describe, expect, it } from "vitest";
+import { GoogleAuthError, type GoogleOAuth, type GoogleProfile, profileFromIdToken } from "../src/auth/google.ts";
+import type { Mail, Mailer } from "../src/auth/mailer.ts";
+import { travelPolicy } from "../scripts/samples.ts";
+import { makeTestApp, signUp, uploadAndWait } from "./helpers.ts";
+
+const PUBLIC_URL = "https://papertrail.example";
+
+const outbox: Mail[] = [];
+const mailer: Mailer = {
+  async send(mail) {
+    outbox.push(mail);
+  },
+};
+
+/** Stands in for Google: any code maps to the profile registered for it. */
+const googleAccounts = new Map<string, GoogleProfile>();
+const seenVerifiers: string[] = [];
+const google: GoogleOAuth = {
+  authorizeUrl: (state, challenge) => `https://accounts.google.com/o/oauth2/v2/auth?state=${state}&code_challenge=${challenge}`,
+  async profile(code, verifier) {
+    seenVerifiers.push(verifier);
+    const p = googleAccounts.get(code);
+    if (!p) throw new GoogleAuthError("bad code");
+    return p;
+  },
+};
+
+const ctx = makeTestApp(undefined, { publicUrl: PUBLIC_URL }, { mailer, google });
+afterAll(() => ctx.cleanup());
+
+const count = (sql: string, ...args: unknown[]) => (ctx.db.prepare(sql).get(...args) as { n: number }).n;
+const tokenFrom = (mail: Mail) => {
+  const m = mail.text.match(/reset-password#token=([A-Za-z0-9_-]+)/);
+  if (!m) throw new Error("no link in mail");
+  return m[1]!;
+};
+
+describe("health", () => {
+  it("reports which sign-in options are configured", async () => {
+    expect((await request(ctx.app).get("/api/health")).body.auth).toEqual({ google: true, passwordReset: true });
+    const bare = makeTestApp();
+    expect((await request(bare.app).get("/api/health")).body.auth).toEqual({ google: false, passwordReset: false });
+    await request(bare.app).post("/api/auth/forgot").send({ email: "a@example.com" }).expect(404);
+    await request(bare.app).get("/api/auth/google").expect(404);
+    bare.cleanup();
+  });
+});
+
+describe("forgot password", () => {
+  it("emails a single-use link built from PUBLIC_URL, never the Host header", async () => {
+    const { agent, email } = await signUp(ctx.app);
+    outbox.length = 0;
+    const res = await request(ctx.app).post("/api/auth/forgot").set("Host", "evil.example").send({ email: email.toUpperCase() });
+    expect(res.status).toBe(200);
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]!.to).toBe(email);
+    expect(outbox[0]!.text).toContain(`${PUBLIC_URL}/reset-password#token=`);
+    expect(outbox[0]!.text).not.toContain("evil.example");
+    // Only a hash of the token is stored.
+    const token = tokenFrom(outbox[0]!);
+    expect(count("SELECT COUNT(*) n FROM password_resets WHERE token_hash = ?", token)).toBe(0);
+
+    const reset = request.agent(ctx.app);
+    const done = await reset.post("/api/auth/reset").send({ token, password: "a brand new password" });
+    expect(done.status).toBe(200);
+    expect(done.body.user.email).toBe(email);
+    expect((await reset.get("/api/auth/me")).status).toBe(200);
+
+    // The old session is signed out, the old password stops working, the new one works.
+    expect((await agent.get("/api/auth/me")).status).toBe(401);
+    await request(ctx.app).post("/api/auth/login").send({ email, password: "correct horse battery" }).expect(401);
+    await request(ctx.app).post("/api/auth/login").send({ email, password: "a brand new password" }).expect(200);
+
+    // The link works once.
+    const again = await request(ctx.app).post("/api/auth/reset").send({ token, password: "yet another password" });
+    expect(again.status).toBe(400);
+    expect(again.body.error.code).toBe("invalid_token");
+  });
+
+  it("answers the same for unknown emails and sends nothing", async () => {
+    outbox.length = 0;
+    const res = await request(ctx.app).post("/api/auth/forgot").send({ email: "nobody-here@example.com" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(outbox).toHaveLength(0);
+  });
+
+  it("rejects expired and made-up tokens, and limits emails per account", async () => {
+    const { email, userId } = await signUp(ctx.app);
+    outbox.length = 0;
+    await request(ctx.app).post("/api/auth/forgot").send({ email }).expect(200);
+    const token = tokenFrom(outbox[0]!);
+    ctx.db.prepare("UPDATE password_resets SET expires_at = ? WHERE user_id = ?").run("2000-01-01T00:00:00.000Z", userId);
+    expect((await request(ctx.app).post("/api/auth/reset").send({ token, password: "new password 123" })).status).toBe(400);
+    const fake = "x".repeat(43);
+    expect((await request(ctx.app).post("/api/auth/reset").send({ token: fake, password: "new password 123" })).status).toBe(400);
+
+    outbox.length = 0;
+    for (let i = 0; i < 5; i++) await request(ctx.app).post("/api/auth/forgot").send({ email }).expect(200);
+    expect(outbox).toHaveLength(3);
+  });
+});
+
+describe("Google sign-in", () => {
+  async function googleSignIn(agent: request.Agent, code: string) {
+    const start = await agent.get("/api/auth/google");
+    expect(start.status).toBe(302);
+    const url = new URL(start.headers.location!);
+    expect(url.host).toBe("accounts.google.com");
+    const state = url.searchParams.get("state")!;
+    expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    return agent.get(`/api/auth/google/callback?code=${code}&state=${state}`);
+  }
+
+  it("creates an account on first sign-in and signs in to the same one later", async () => {
+    googleAccounts.set("code-new", { sub: "g-100", email: "newcomer@example.com" });
+    const agent = request.agent(ctx.app);
+    const res = await googleSignIn(agent, "code-new");
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe("/app");
+    const me = await agent.get("/api/auth/me");
+    expect(me.body.user.email).toBe("newcomer@example.com");
+    // PKCE: the verifier sent to Google is the one created for this sign-in.
+    expect(seenVerifiers.at(-1)).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    const again = request.agent(ctx.app);
+    await googleSignIn(again, "code-new");
+    expect((await again.get("/api/auth/me")).body.user.id).toBe(me.body.user.id);
+    // A Google-only account has no password to guess.
+    await request(ctx.app).post("/api/auth/login").send({ email: "newcomer@example.com", password: "" + "anything-at-all" }).expect(401);
+  });
+
+  it("refuses a callback whose state doesn't match the one it set", async () => {
+    googleAccounts.set("code-x", { sub: "g-200", email: "x-user@example.com" });
+    const agent = request.agent(ctx.app);
+    await agent.get("/api/auth/google").expect(302);
+    const forged = await agent.get("/api/auth/google/callback?code=code-x&state=attacker-chosen-state");
+    expect(forged.headers.location).toBe("/login?error=google");
+    expect((await agent.get("/api/auth/me")).status).toBe(401);
+    // No cookie from the start step at all (e.g. a link sent to the victim).
+    const cold = await request(ctx.app).get("/api/auth/google/callback?code=code-x&state=whatever");
+    expect(cold.headers.location).toBe("/login?error=google");
+    expect(count("SELECT COUNT(*) n FROM users WHERE email = 'x-user@example.com'")).toBe(0);
+  });
+
+  it("links to an existing account by email, clearing its unverified password and sessions", async () => {
+    const { agent: oldSession, email, userId } = await signUp(ctx.app);
+    const doc = await uploadAndWait(ctx, oldSession, await travelPolicy(1), "policy.pdf");
+    googleAccounts.set("code-link", { sub: "g-300", email });
+
+    const agent = request.agent(ctx.app);
+    await googleSignIn(agent, "code-link");
+    const me = await agent.get("/api/auth/me");
+    expect(me.body.user.id).toBe(userId);
+    // Same account, same documents.
+    expect((await agent.get("/api/documents")).body.documents.map((d: { id: string }) => d.id)).toEqual([doc.id]);
+    // Whoever set the old password can no longer get in.
+    expect((await oldSession.get("/api/auth/me")).status).toBe(401);
+    await request(ctx.app).post("/api/auth/login").send({ email, password: "correct horse battery" }).expect(401);
+  });
+
+  it("only ever shows a Google user their own documents", async () => {
+    const other = await signUp(ctx.app);
+    await uploadAndWait(ctx, other.agent, await travelPolicy(1), "policy.pdf");
+    googleAccounts.set("code-iso", { sub: "g-400", email: "iso@example.com" });
+    const agent = request.agent(ctx.app);
+    await googleSignIn(agent, "code-iso");
+    expect((await agent.get("/api/documents")).body.documents).toEqual([]);
+    const ask = await agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" });
+    expect(ask.body.status).toBe("insufficient_evidence");
+  });
+});
+
+describe("ID token checks", () => {
+  const CLIENT = "client-123.apps.googleusercontent.com";
+  const token = (claims: Record<string, unknown>) =>
+    ["e30", Buffer.from(JSON.stringify(claims)).toString("base64url"), "sig"].join(".");
+  const good = { iss: "https://accounts.google.com", aud: CLIENT, exp: 2_000_000_000, sub: "123", email: "A@Example.com", email_verified: true };
+
+  it("accepts a valid token and normalises the email", () => {
+    expect(profileFromIdToken(token(good), CLIENT, 1_900_000_000)).toEqual({ sub: "123", email: "a@example.com" });
+  });
+
+  it.each([
+    ["wrong issuer", { iss: "https://evil.example" }],
+    ["wrong audience", { aud: "someone-else" }],
+    ["expired", { exp: 1 }],
+    ["unverified email", { email_verified: false }],
+    ["no subject", { sub: "" }],
+  ])("rejects a token with %s", (_name, change) => {
+    expect(() => profileFromIdToken(token({ ...good, ...change }), CLIENT, 1_900_000_000)).toThrow(GoogleAuthError);
+  });
+});

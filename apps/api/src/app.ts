@@ -9,6 +9,8 @@ import { SUPPORTED_EXTENSIONS } from "./extract/index.ts";
 import { errorHandler, HttpError } from "./http.ts";
 import type { IngestQueue } from "./ingest.ts";
 import type { AnswerModel } from "./llm/types.ts";
+import { type GoogleOAuth, googleOAuth } from "./auth/google.ts";
+import { type Mailer, smtpMailer } from "./auth/mailer.ts";
 import { authRouter, loadSession } from "./routes/auth.ts";
 import { chatRouter } from "./routes/chat.ts";
 import { documentsRouter } from "./routes/documents.ts";
@@ -20,9 +22,15 @@ export interface AppDeps {
   model: AnswerModel;
   /** Disable rate limits in tests. */
   rateLimit?: boolean;
+  /** Defaults to SMTP from config (or none). Tests pass a fake that records messages. */
+  mailer?: Mailer | null;
+  /** Defaults to Google OAuth from config (or none). Tests pass a fake. */
+  google?: GoogleOAuth | null;
 }
 
-export function createApp({ db, config, queue, model, rateLimit = true }: AppDeps) {
+export function createApp({ db, config, queue, model, rateLimit = true, ...deps }: AppDeps) {
+  const mailer = deps.mailer !== undefined ? deps.mailer : config.smtp ? smtpMailer(config.smtp) : null;
+  const google = deps.google !== undefined ? deps.google : googleOAuth(config);
   const app = express();
   app.disable("x-powered-by");
   // Requests arrive via the Next.js proxy on localhost (plus a hosting proxy when deployed).
@@ -66,9 +74,10 @@ export function createApp({ db, config, queue, model, rateLimit = true }: AppDep
       mode: model.mode,
       maxUploadMb: Math.round(config.maxUploadBytes / 1024 / 1024),
       supportedTypes: SUPPORTED_EXTENSIONS,
+      auth: { google: google !== null, passwordReset: mailer !== null },
     } satisfies HealthResponse);
   });
-  api.use("/auth", authRouter(db, config, { rateLimit }));
+  api.use("/auth", authRouter(db, config, { rateLimit, mailer, google }));
   api.use("/documents", documentsRouter(db, config, queue));
   api.use("/chat", chatRouter(db, model, { rateLimit }));
   api.use((_req, _res) => {

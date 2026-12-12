@@ -9,6 +9,7 @@ export type DB = Database.Database;
  * Data model
  *
  *   users ─< sessions
+ *   users ─< password_resets
  *   users ─< documents ─< document_versions ─< chunks  (+ chunks_fts index)
  *
  * Every table that holds user data carries user_id directly, so every query
@@ -23,9 +24,17 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
   id            TEXT PRIMARY KEY,
   email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  password_hash TEXT NOT NULL,
+  password_hash TEXT NOT NULL,             -- bcrypt; '' = no password (Google-only account)
   created_at    TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,           -- sha256 of the emailed token; raw tokens are never stored
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id);
 
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,           -- sha256 of the cookie value; raw tokens are never stored
@@ -102,8 +111,19 @@ export function openDatabase(dataDir: string): DB {
   db.pragma("secure_delete = ON");
   db.pragma("busy_timeout = 5000");
   db.exec(SCHEMA);
+  migrate(db);
   db.prepare("INSERT INTO chunks_fts(chunks_fts, rank) VALUES('secure-delete', 1)").run();
   return db;
+}
+
+/** Additive changes for databases created by earlier versions. */
+function migrate(db: DB): void {
+  const userColumns = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
+  if (!userColumns.some((c) => c.name === "google_sub")) {
+    // Google's stable account id ("sub"); set once the account signs in with Google.
+    db.exec("ALTER TABLE users ADD COLUMN google_sub TEXT");
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL");
 }
 
 export const now = () => new Date().toISOString();

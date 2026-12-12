@@ -3,19 +3,23 @@ import os from "node:os";
 import path from "node:path";
 import request from "supertest";
 import type { DocumentSummary } from "@papertrail/shared";
-import { createApp } from "../src/app.ts";
+import { type AppDeps, createApp } from "../src/app.ts";
 import { type Config, loadConfig } from "../src/config.ts";
 import { openDatabase } from "../src/db.ts";
 import { IngestQueue } from "../src/ingest.ts";
 import { ExtractiveModel } from "../src/llm/extractive.ts";
 import type { AnswerModel } from "../src/llm/types.ts";
 
-export function makeTestApp(model: AnswerModel = new ExtractiveModel(), overrides: Partial<Config> = {}) {
+export function makeTestApp(
+  model: AnswerModel = new ExtractiveModel(),
+  overrides: Partial<Config> = {},
+  auth: Pick<AppDeps, "mailer" | "google"> = { mailer: null, google: null },
+) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "papertrail-test-"));
   const config = loadConfig({ dataDir, anthropicApiKey: null, geminiApiKeys: [], provider: "extractive", cookieSecure: false, ...overrides });
   const db = openDatabase(dataDir);
   const queue = new IngestQueue(db, dataDir);
-  const app = createApp({ db, config, queue, model, rateLimit: false });
+  const app = createApp({ db, config, queue, model, rateLimit: false, ...auth });
   const cleanup = () => {
     db.close();
     fs.rmSync(dataDir, { recursive: true, force: true });

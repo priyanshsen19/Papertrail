@@ -38,6 +38,17 @@ export interface Config {
   geminiThinkingLevel: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | null;
   answerModel: string;
   queryModel: string;
+  /**
+   * The address people open the app at (e.g. https://papertrail.example.com).
+   * Reset links and the Google redirect are built from this, never from the
+   * request's Host header, which a client controls.
+   */
+  publicUrl: string;
+  /** Google sign-in: both set, or Google sign-in is off. */
+  googleClientId: string | null;
+  googleClientSecret: string | null;
+  /** Outgoing email for password resets; null turns "Forgot password" off. */
+  smtp: { host: string; port: number; secure: boolean; user: string | null; pass: string | null; from: string } | null;
 }
 
 function parseThinkingLevel(raw: string | undefined): Config["geminiThinkingLevel"] {
@@ -70,6 +81,23 @@ function parseTrustProxy(raw: string | undefined): string | number {
   return /^\d+$/.test(value) ? Number(value) : value;
 }
 
+function parseSmtp(): Config["smtp"] {
+  const host = process.env.SMTP_HOST?.trim();
+  if (!host) return null;
+  const port = int("SMTP_PORT", 587);
+  const user = process.env.SMTP_USER?.trim() || null;
+  return {
+    host,
+    port,
+    // Port 465 is TLS from the start; 587 upgrades with STARTTLS.
+    secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === "true" : port === 465,
+    user,
+    // Gmail shows app passwords in groups of four; spaces are not part of it.
+    pass: process.env.SMTP_PASS?.replace(/\s+/g, "") || null,
+    from: process.env.MAIL_FROM?.trim() || (user ? `Papertrail <${user}>` : "Papertrail <no-reply@localhost>"),
+  };
+}
+
 export function loadConfig(overrides: Partial<Config> = {}): Config {
   const dataDir = process.env.DATA_DIR ?? "./data";
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
@@ -88,6 +116,10 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     geminiThinkingLevel: parseThinkingLevel(process.env.GEMINI_THINKING_LEVEL),
     answerModel: process.env.ANTHROPIC_MODEL?.trim() || "claude-opus-5-5",
     queryModel: process.env.ANTHROPIC_QUERY_MODEL?.trim() || "claude-haiku-5-5",
+    publicUrl: (process.env.PUBLIC_URL?.trim() || `http://localhost:${process.env.WEB_PORT?.trim() || "3000"}`).replace(/\/+$/, ""),
+    googleClientId: process.env.GOOGLE_CLIENT_ID?.trim() || null,
+    googleClientSecret: process.env.GOOGLE_CLIENT_SECRET?.trim() || null,
+    smtp: parseSmtp(),
     ...overrides,
   };
 }

@@ -16,6 +16,20 @@ export const credentialsSchema = z.object({
 });
 export type Credentials = z.infer<typeof credentialsSchema>;
 
+const emailField = z.string().trim().toLowerCase().email("Enter a valid email address.").max(254);
+const newPasswordField = z.string().min(8, "Password must be at least 8 characters.").max(200, "Password is too long.");
+
+/** Ask for a password-reset link. The answer is the same whether or not the account exists. */
+export const forgotPasswordSchema = z.object({ email: emailField });
+export type ForgotPasswordRequest = z.infer<typeof forgotPasswordSchema>;
+
+/** Set a new password with the single-use token from the emailed link. */
+export const resetPasswordSchema = z.object({
+  token: z.string().min(32).max(200),
+  password: newPasswordField,
+});
+export type ResetPasswordRequest = z.infer<typeof resetPasswordSchema>;
+
 export interface User {
   id: string;
   email: string;
@@ -138,4 +152,6 @@ export interface HealthResponse {
   mode: "llm" | "extractive";
   maxUploadMb: number;
   supportedTypes: string[];
+  /** Sign-in options this server has configured, so the UI only offers what works. */
+  auth: { google: boolean; passwordReset: boolean };
 }
