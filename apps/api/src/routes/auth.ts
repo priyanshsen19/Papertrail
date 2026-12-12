@@ -9,11 +9,17 @@ import {
   deleteAccountSchema,
   forgotPasswordSchema,
   type MeResponse,
+  newRecoveryCodeSchema,
+  recoverSchema,
+  type RecoverResponse,
+  type RecoveryCodeResponse,
   resetPasswordSchema,
+  type SignupResponse,
   type User,
 } from "@papertrail/shared";
 import { type GoogleOAuth, GoogleAuthError, pkcePair } from "../auth/google.ts";
 import type { Mailer } from "../auth/mailer.ts";
+import { issueResetToken, recoveryCodeMatches, setNewRecoveryCode } from "../auth/recovery.ts";
 import type { Config } from "../config.ts";
 import { type DB, checkpoint, deleteUserDocuments, now } from "../db.ts";
 import { removeFiles } from "../ingest.ts";
@@ -127,8 +133,9 @@ export function authRouter(db: DB, config: Config, opts: AuthOptions) {
       hash,
       now(),
     );
+    const recoveryCode = setNewRecoveryCode(db, user.id);
     startSession(res, user.id);
-    res.status(201).json({ user });
+    res.status(201).json({ user, recoveryCode } satisfies SignupResponse);
   });
 
   // Used to keep login timing similar whether or not the email exists.
@@ -170,14 +177,7 @@ export function authRouter(db: DB, config: Config, opts: AuthOptions) {
       if (recent > 0) {
         logEvent("auth-reset", { outcome: "throttled", user: user.id });
       } else {
-        const token = crypto.randomBytes(32).toString("base64url");
-        const expires = new Date(Date.now() + RESET_MINUTES * 60_000).toISOString();
-        db.prepare("INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)").run(
-          hashToken(token),
-          user.id,
-          now(),
-          expires,
-        );
+        const token = issueResetToken(db, user.id, RESET_MINUTES);
         // Built from the configured address, never the Host header: a forged
         // Host would otherwise mail a link to someone else's site.
         const link = `${config.publicUrl}/reset-password#token=${token}`;
@@ -299,8 +299,53 @@ export function authRouter(db: DB, config: Config, opts: AuthOptions) {
 
   router.get("/me", requireAuth, (req, res) => {
     const user = currentUser(req);
+    const row = db
+      .prepare<[string], { password_hash: string; recovery_hash: string | null }>("SELECT password_hash, recovery_hash FROM users WHERE id = ?")
+      .get(user.id);
+    res.json({ user, hasPassword: !!row?.password_hash, hasRecoveryCode: !!row?.recovery_hash } satisfies MeResponse);
+  });
+
+  // ------------------------------------------------------------ recovery codes
+
+  // Same reply for an unknown email, a wrong code, or an account without a code.
+  const RECOVER_FAILED = "That email and recovery code don't match. Check the code, or use a reset link instead.";
+
+  router.post("/recover", limiter, async (req, res) => {
+    const { email, recoveryCode, password } = parseBody(recoverSchema, req.body);
+    const row = db
+      .prepare<[string], { id: string; email: string; recovery_hash: string | null }>("SELECT id, email, recovery_hash FROM users WHERE email = ?")
+      .get(email);
+    if (!row || !recoveryCodeMatches(row.recovery_hash, recoveryCode)) {
+      logEvent("auth-recover", { outcome: "failed" });
+      throw new HttpError(400, "recover_failed", RECOVER_FAILED, { recoveryCode: RECOVER_FAILED });
+    }
+    const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+    // Consume the code only if it's still the one checked: two requests can't both use it.
+    const newCode = db.transaction(() => {
+      const used = db.prepare("UPDATE users SET recovery_hash = NULL WHERE id = ? AND recovery_hash = ?").run(row.id, row.recovery_hash);
+      if (used.changes !== 1) return null;
+      db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, row.id);
+      db.prepare("DELETE FROM password_resets WHERE user_id = ?").run(row.id);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(row.id);
+      return setNewRecoveryCode(db, row.id);
+    })();
+    if (!newCode) throw new HttpError(400, "recover_failed", RECOVER_FAILED, { recoveryCode: RECOVER_FAILED });
+    logEvent("auth-recover", { outcome: "password-changed", user: row.id });
+    startSession(res, row.id);
+    res.json({ user: { id: row.id, email: row.email }, recoveryCode: newCode } satisfies RecoverResponse);
+  });
+
+  router.post("/recovery-code", limiter, requireAuth, async (req, res) => {
+    const user = currentUser(req);
+    const { password } = parseBody(newRecoveryCodeSchema, req.body);
     const row = db.prepare<[string], { password_hash: string }>("SELECT password_hash FROM users WHERE id = ?").get(user.id);
-    res.json({ user, hasPassword: !!row?.password_hash } satisfies MeResponse);
+    // A session alone isn't enough: whoever makes a code can reset the password later.
+    if (row?.password_hash && !(password && (await bcrypt.compare(password, row.password_hash)))) {
+      throw new HttpError(400, "wrong_password", "That password isn't right.", { password: "That password isn't right." });
+    }
+    const recoveryCode = setNewRecoveryCode(db, user.id);
+    logEvent("auth-recover", { outcome: "new-code", user: user.id });
+    res.json({ recoveryCode } satisfies RecoveryCodeResponse);
   });
 
   // ------------------------------------------------------------ delete account

@@ -59,9 +59,10 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 112 API tests (offline, no key needed) |
+| `npm test` | 118 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
+| `npm run reset-link -- <email>` | Print a one-time password-reset link for an account (operator fallback) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
 
 Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `GEMINI_THINKING_LEVEL` (`minimal` | `low` | `medium` | `high` | `off`; default `low`, because Gemini 3 thinks at length by default, which is slow), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `WEB_HOST`, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
@@ -103,6 +104,15 @@ Both are optional and off until configured. The sign-in page only shows what the
 How it behaves: the flow runs on the server (authorization code + PKCE + a one-time `state` cookie), so the client secret never reaches the browser. Only a Google-verified email is accepted. A Google sign-in with the same email as an existing password account signs in to *that* account; because signup never proved ownership of the address, that account's password is cleared and its other sessions are signed out (the owner can set a new password with "Forgot password").
 
 **Forgot password** needs a mail server. With Gmail: turn on 2-Step Verification, create an app password at <https://myaccount.google.com/apppasswords>, then set `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<your Gmail>` and `SMTP_PASS=<the 16-character app password>`. Reset links expire after 2 minutes and can be used one time. Only a hash of the token is stored, and the token travels in the URL fragment, so it's never sent to a server or in a `Referer`. Asking for a link answers the same whether or not the account exists, and each account gets at most one email every 2 minutes. A reset signs out every other session.
+
+**When email isn't an option**, there are two fallbacks, and both still prove it's the account's owner (a reset with no proof would let anyone take over any account by typing its email):
+
+- **Recovery code.** Every new account gets one at signup, shown once in a banner with Copy and Download buttons; only a hash is stored. On the sign-in page, **Forgot password? → Use your recovery code** takes email + code + a new password, signs you in, signs out every other session and shows a new code (each code works once). Without SMTP this is the only form offered. You can make a new code (your password required) from the account panel; accounts created before this change, or through Google, start without one.
+- **Operator reset link.** Whoever runs the server can make a one-time link (15 minutes) for any account, and pass it on privately after checking it's really them:
+
+  ```bash
+  npm run reset-link -- someone@example.com
+  ```
 
 ---
 
@@ -238,7 +248,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 112 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 118 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -251,7 +261,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
 - **Logs:** each question's line carries every step's timing and counts, and nothing a user typed or uploaded ever appears in the logs.
 - **Context and cache:** a whole matching section reaches the model in order, without other users' or replaced versions' passages; repeat questions skip the model, a replaced document forces a fresh answer, another user never gets a cached answer, failures aren't cached, and deleting a document empties the user's cache.
-- **Accounts:** a reset link is built from `PUBLIC_URL` even when the request's `Host` is forged, works once, expires, signs out old sessions and is throttled to one email per account every 2 minutes; unknown emails get the same reply and no email. Google sign-in (fake Google) creates an account, rejects a forged or missing `state`, links by verified email while clearing the old password and sessions, and a Google user sees only their own documents; ID tokens with the wrong issuer, audience, expiry or an unverified email are refused.
+- **Accounts:** a reset link is built from `PUBLIC_URL` even when the request's `Host` is forged, works once, expires, signs out old sessions and is throttled to one email per account every 2 minutes; unknown emails get the same reply and no email. Recovery codes are stored only as hashes, reset the password once (then a new code replaces it), give one identical error for a wrong code, an unknown email or an account without a code, and need the password to be remade; an operator link resets once. Google sign-in (fake Google) creates an account, rejects a forged or missing `state`, links by verified email while clearing the old password and sessions, and a Google user sees only their own documents; ID tokens with the wrong issuer, audience, expiry or an unverified email are refused.
 - **Behind a hosting proxy:** with `TRUST_PROXY`, each visitor gets their own sign-in rate limit, and forged `X-Forwarded-For` entries can't dodge it.
 
 I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above. The Hugging Face Space image was built and run locally as uid 1000 on port 7860 behind simulated proxy headers: signup, upload, a cited answer, per-visitor rate limits and the cross-site check all worked. It has not yet run on Hugging Face itself.
@@ -298,6 +308,7 @@ All under `/api`, JSON, cookie session. Private routes return 401 without a sess
 |---|---|---|
 | POST | `/auth/signup`, `/auth/login`, `/auth/logout` · GET `/auth/me` | session |
 | POST | `/auth/forgot` `{email}` · `/auth/reset` `{token, password}` | password reset by email |
+| POST | `/auth/recover` `{email, recoveryCode, password}` · `/auth/recovery-code` `{password?}` | reset with a recovery code · make a new code |
 | GET | `/auth/google` → Google → `/auth/google/callback` | Google sign-in |
 | GET | `/documents` · `/documents/:id` · `/documents/:id/file` | list / one / original file |
 | POST | `/documents` (multipart `file`) | upload → 202 `processing` |

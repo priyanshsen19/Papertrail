@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { answerCache } from "../src/answerCache.ts";
 import { GoogleAuthError, type GoogleOAuth, type GoogleProfile, profileFromIdToken } from "../src/auth/google.ts";
 import type { Mail, Mailer } from "../src/auth/mailer.ts";
+import { issueResetToken, newRecoveryCode, normalizeRecoveryCode } from "../src/auth/recovery.ts";
 import { travelPolicy } from "../scripts/samples.ts";
 import { makeTestApp, signUp, uploadAndWait } from "./helpers.ts";
 
@@ -266,3 +267,94 @@ describe("deleting an account", () => {
     await request(ctx.app).post("/api/auth/account/delete").send({ confirmEmail: "a@example.com", password: "x" }).expect(401);
   });
 });
+
+describe("recovery codes", () => {
+  async function signUpWithCode(email: string, password = "first password 1") {
+    const agent = request.agent(ctx.app);
+    const res = await agent.post("/api/auth/signup").send({ email, password });
+    expect(res.status).toBe(201);
+    return { agent, userId: res.body.user.id as string, code: res.body.recoveryCode as string };
+  }
+
+  it("signup returns a code once; only its hash is stored", async () => {
+    const { agent, userId, code } = await signUpWithCode("coded@example.com");
+    expect(code).toMatch(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){3}$/);
+    const row = ctx.db.prepare("SELECT recovery_hash FROM users WHERE id = ?").get(userId) as { recovery_hash: string };
+    expect(row.recovery_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(row)).not.toContain(code.replace(/-/g, ""));
+    const me = await agent.get("/api/auth/me");
+    expect(me.body.hasRecoveryCode).toBe(true);
+    expect(JSON.stringify(me.body)).not.toContain(code);
+  });
+
+  it("resets the password with email + code, then the code is used up and replaced", async () => {
+    const { agent: oldSession, code } = await signUpWithCode("forgetful@example.com");
+    const fresh = request.agent(ctx.app);
+    // Typed loosely: lower case, spaces instead of dashes.
+    const res = await fresh
+      .post("/api/auth/recover")
+      .send({ email: "Forgetful@example.com", recoveryCode: code.toLowerCase().replace(/-/g, " "), password: "second password 2" });
+    expect(res.status).toBe(200);
+    expect(res.body.recoveryCode).toMatch(/^[0-9A-Z]{5}(-[0-9A-Z]{5}){3}$/);
+    expect(res.body.recoveryCode).not.toBe(code);
+    expect((await fresh.get("/api/auth/me")).status).toBe(200);
+    expect((await oldSession.get("/api/auth/me")).status).toBe(401);
+    await request(ctx.app).post("/api/auth/login").send({ email: "forgetful@example.com", password: "second password 2" }).expect(200);
+
+    // The used code no longer works; the new one does.
+    const reuse = await request(ctx.app).post("/api/auth/recover").send({ email: "forgetful@example.com", recoveryCode: code, password: "third password 3" });
+    expect(reuse.status).toBe(400);
+    await request(ctx.app)
+      .post("/api/auth/recover")
+      .send({ email: "forgetful@example.com", recoveryCode: res.body.recoveryCode, password: "third password 3" })
+      .expect(200);
+  });
+
+  it("gives the same answer for a wrong code, an unknown email and an account without a code", async () => {
+    const { code } = await signUpWithCode("careful@example.com");
+    googleAccounts.set("code-nocode", { sub: "g-600", email: "nocode@example.com" });
+    const g = request.agent(ctx.app);
+    const start = await g.get("/api/auth/google");
+    await g.get(`/api/auth/google/callback?code=code-nocode&state=${new URL(start.headers.location!).searchParams.get("state")}`);
+    expect((await g.get("/api/auth/me")).body.hasRecoveryCode).toBe(false);
+
+    const tries = [
+      { email: "careful@example.com", recoveryCode: newRecoveryCode() },
+      { email: "nobody-at-all@example.com", recoveryCode: code },
+      { email: "nocode@example.com", recoveryCode: code },
+      { email: "careful@example.com", recoveryCode: "short" },
+    ];
+    const replies = await Promise.all(tries.map((t) => request(ctx.app).post("/api/auth/recover").send({ ...t, password: "whatever 12345" })));
+    for (const r of replies) expect(r.status).toBe(400);
+    expect(new Set(replies.map((r) => r.body.error.message)).size).toBe(1);
+    // Nothing changed for the real account.
+    await request(ctx.app).post("/api/auth/login").send({ email: "careful@example.com", password: "first password 1" }).expect(200);
+  });
+
+  it("makes a new code only with the password, and the old code stops working", async () => {
+    const { agent, code } = await signUpWithCode("rotate@example.com");
+    expect((await agent.post("/api/auth/recovery-code").send({})).status).toBe(400);
+    expect((await agent.post("/api/auth/recovery-code").send({ password: "wrong" })).status).toBe(400);
+    const res = await agent.post("/api/auth/recovery-code").send({ password: "first password 1" });
+    expect(res.status).toBe(200);
+    expect(res.body.recoveryCode).not.toBe(code);
+    await request(ctx.app).post("/api/auth/recover").send({ email: "rotate@example.com", recoveryCode: code, password: "new password 99" }).expect(400);
+    await request(ctx.app).post("/api/auth/recovery-code").send({ password: "first password 1" }).expect(401);
+  });
+
+  it("normalises look-alike characters", () => {
+    expect(normalizeRecoveryCode("ab0o1-il ")).toBe("AB00111");
+  });
+});
+
+describe("operator reset link", () => {
+  it("issues a single-use token that resets the password through the API", async () => {
+    const { email, userId } = await signUp(ctx.app);
+    const token = issueResetToken(ctx.db, userId, 15);
+    const agent = request.agent(ctx.app);
+    await agent.post("/api/auth/reset").send({ token, password: "operator set 1" }).expect(200);
+    await request(ctx.app).post("/api/auth/login").send({ email, password: "operator set 1" }).expect(200);
+    await request(ctx.app).post("/api/auth/reset").send({ token, password: "again again 2" }).expect(400);
+  });
+});
+

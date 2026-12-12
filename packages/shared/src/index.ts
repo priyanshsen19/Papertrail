@@ -45,6 +45,35 @@ export interface MeResponse {
   user: User;
   /** False for accounts that only sign in with Google. */
   hasPassword: boolean;
+  /** Whether a recovery code exists (it is never shown again after it's made). */
+  hasRecoveryCode: boolean;
+}
+
+/** POST /api/auth/signup: the recovery code is shown to the user once, here. */
+export interface SignupResponse {
+  user: User;
+  recoveryCode: string;
+}
+
+/** Reset a forgotten password with the account's recovery code instead of an email link. */
+export const recoverSchema = z.object({
+  email: emailField,
+  recoveryCode: z.string().trim().min(1, "Enter your recovery code.").max(100),
+  password: newPasswordField,
+});
+export type RecoverRequest = z.infer<typeof recoverSchema>;
+
+/** POST /api/auth/recover: signed in, and a new code replaces the one just used. */
+export interface RecoverResponse {
+  user: User;
+  recoveryCode: string;
+}
+
+/** Make a new recovery code (replacing the old one); the password is required when the account has one. */
+export const newRecoveryCodeSchema = z.object({ password: z.string().max(200).optional() });
+
+export interface RecoveryCodeResponse {
+  recoveryCode: string;
 }
 
 export interface User {

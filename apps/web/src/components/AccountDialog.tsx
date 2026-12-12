@@ -7,7 +7,8 @@
  * left open on someone else's screen can't wipe it in one click.
  */
 import { useEffect, useRef, useState } from "react";
-import type { User } from "@papertrail/shared";
+import type { RecoveryCodeResponse, User } from "@papertrail/shared";
+import { RecoveryCodeBox } from "./RecoveryCode";
 import { ApiRequestError, api } from "@/lib/api";
 
 const input =
@@ -17,6 +18,8 @@ export function AccountDialog({
   open,
   user,
   hasPassword,
+  hasRecoveryCode,
+  onRecoveryCodeMade,
   documentCount,
   onClose,
   onSignOut,
@@ -25,6 +28,8 @@ export function AccountDialog({
   open: boolean;
   user: User;
   hasPassword: boolean;
+  hasRecoveryCode: boolean;
+  onRecoveryCodeMade: () => void;
   documentCount: number;
   onClose: () => void;
   onSignOut: () => void;
@@ -37,6 +42,32 @@ export function AccountDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
+  // Recovery code section
+  const [making, setMaking] = useState(false);
+  const [codePassword, setCodePassword] = useState("");
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [codeBusy, setCodeBusy] = useState(false);
+  const [newCode, setNewCode] = useState<string | null>(null);
+
+  async function makeCode(e: React.FormEvent) {
+    e.preventDefault();
+    setCodeBusy(true);
+    setCodeError(null);
+    try {
+      const res = await api<RecoveryCodeResponse>("/auth/recovery-code", {
+        method: "POST",
+        json: { password: hasPassword ? codePassword : undefined },
+      });
+      setNewCode(res.recoveryCode);
+      setMaking(false);
+      setCodePassword("");
+      onRecoveryCodeMade();
+    } catch (err) {
+      setCodeError(err instanceof ApiRequestError ? (err.fields?.password ?? err.message) : "Something went wrong. Please try again.");
+    } finally {
+      setCodeBusy(false);
+    }
+  }
 
   useEffect(() => {
     const d = ref.current;
@@ -49,6 +80,10 @@ export function AccountDialog({
       setPassword("");
       setError(null);
       setFields({});
+      setMaking(false);
+      setCodePassword("");
+      setCodeError(null);
+      setNewCode(null);
     }
   }, [open]);
 
@@ -110,6 +145,65 @@ export function AccountDialog({
         >
           Sign out
         </button>
+      </div>
+
+      <div className="border-t border-stone-100 p-5">
+        <h3 className="text-sm font-semibold text-ink">Recovery code</h3>
+        {newCode ? (
+          <>
+            <p className="mt-1 text-sm text-stone-600">Save this now; it won&apos;t be shown again. Any older code no longer works.</p>
+            <div className="mt-3">
+              <RecoveryCodeBox code={newCode} email={user.email} />
+            </div>
+          </>
+        ) : making ? (
+          <form onSubmit={makeCode} noValidate className="mt-1">
+            <p className="text-sm text-stone-600">A new code replaces your old one.</p>
+            {hasPassword && (
+              <>
+                <label htmlFor="code-password" className="mt-3 block text-sm font-medium text-stone-800">
+                  Your password
+                </label>
+                <input
+                  id="code-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={codePassword}
+                  onChange={(e) => setCodePassword(e.target.value)}
+                  className={input.replace("focus:border-red-600", "focus:border-accent")}
+                />
+              </>
+            )}
+            {codeError && <p className="mt-1 text-xs text-red-700">{codeError}</p>}
+            <div className="mt-3 flex gap-2">
+              <button
+                type="submit"
+                disabled={codeBusy || (hasPassword && !codePassword)}
+                className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-deep disabled:opacity-50"
+              >
+                {codeBusy ? "Making…" : "Make new code"}
+              </button>
+              <button type="button" onClick={() => setMaking(false)} className="rounded-xl px-3 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100">
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <p className="mt-1 text-sm text-stone-600">
+              {hasRecoveryCode
+                ? "You have one. It lets you set a new password if you forget yours, without email."
+                : "You don't have one yet. Make one so you can get back in if you forget your password."}
+            </p>
+            <button
+              type="button"
+              onClick={() => setMaking(true)}
+              className="mt-3 rounded-xl border border-stone-300 px-4 py-2 text-sm font-semibold text-stone-800 hover:bg-stone-50"
+            >
+              {hasRecoveryCode ? "Make a new code…" : "Make a recovery code…"}
+            </button>
+          </>
+        )}
       </div>
 
       <div className="border-t border-stone-100 bg-red-50/40 p-5">

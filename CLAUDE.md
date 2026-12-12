@@ -23,6 +23,7 @@ Read `README.md` for the product and architecture; this file is how to work on i
 - `npm run typecheck` — all workspaces
 - `npm run samples` — regenerate `samples/*.pdf`
 - `npm run eval` — live answer-quality checks against the configured model (needs `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`)
+- `npm run reset-link -- <email>` — one-time password-reset link for an account (operator fallback)
 
 Run `npm test` and `npm run typecheck` after every change. Never claim they pass without running them.
 

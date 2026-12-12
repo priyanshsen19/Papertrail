@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { HealthResponse, User } from "@papertrail/shared";
+import type { HealthResponse, SignupResponse, User } from "@papertrail/shared";
+import { rememberNewRecoveryCode } from "./RecoveryCode";
 import { ApiRequestError, api } from "@/lib/api";
 import { Logo, LogoMark } from "./Logo";
 
@@ -113,10 +114,11 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setError(null);
     setFields({});
     try {
-      await api<{ user: User }>(`/auth/${isSignup ? "signup" : "login"}`, {
+      const res = await api<{ user: User } | SignupResponse>(`/auth/${isSignup ? "signup" : "login"}`, {
         method: "POST",
         json: { email, password },
       });
+      if ("recoveryCode" in res) rememberNewRecoveryCode(res.recoveryCode);
       router.replace("/app");
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -183,7 +185,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
               <label htmlFor="password" className="block text-sm font-medium text-stone-800">
                 Password
               </label>
-              {!isSignup && options?.passwordReset && (
+              {!isSignup && (
                 <Link href="/forgot-password" className="text-xs font-semibold text-accent underline-offset-2 hover:underline">
                   Forgot password?
                 </Link>

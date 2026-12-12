@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { DocumentListResponse, DocumentSummary, HealthResponse, MeResponse, User } from "@papertrail/shared";
 import { AccountDialog } from "@/components/AccountDialog";
+import { NewRecoveryCodeBanner } from "@/components/RecoveryCode";
 import { ChatPanel } from "@/components/ChatPanel";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
 import { Logo, LogoMark } from "@/components/Logo";
@@ -15,6 +16,7 @@ export default function Workspace() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [hasPassword, setHasPassword] = useState(true);
+  const [hasRecoveryCode, setHasRecoveryCode] = useState(true);
   const [accountOpen, setAccountOpen] = useState(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
@@ -39,6 +41,7 @@ export default function Workspace() {
       .then((r) => {
         setUser(r.user);
         setHasPassword(r.hasPassword);
+        setHasRecoveryCode(r.hasRecoveryCode);
         void refresh();
       })
       .catch((err) => {
@@ -130,6 +133,8 @@ export default function Workspace() {
         </div>
       </header>
 
+      <NewRecoveryCodeBanner email={user.email} />
+
       {health?.mode === "extractive" && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900" role="note">
           <strong>Extractive mode:</strong>{" "}
@@ -185,6 +190,8 @@ export default function Workspace() {
         open={accountOpen}
         user={user}
         hasPassword={hasPassword}
+        hasRecoveryCode={hasRecoveryCode}
+        onRecoveryCodeMade={() => setHasRecoveryCode(true)}
         documentCount={documents.length}
         onClose={() => setAccountOpen(false)}
         onSignOut={logout}

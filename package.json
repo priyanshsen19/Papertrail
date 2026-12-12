@@ -17,6 +17,7 @@
     "test": "npm run test --workspace @papertrail/api",
     "build": "npm run build --workspace @papertrail/web",
     "samples": "npm run samples --workspace @papertrail/api",
-    "eval": "npm run eval --workspace @papertrail/api"
+    "eval": "npm run eval --workspace @papertrail/api",
+    "reset-link": "npm run reset-link --workspace @papertrail/api --"
   }
 }

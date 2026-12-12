@@ -124,6 +124,10 @@ function migrate(db: DB): void {
     db.exec("ALTER TABLE users ADD COLUMN google_sub TEXT");
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL");
+  if (!userColumns.some((c) => c.name === "recovery_hash")) {
+    // sha256 of the account's recovery code (auth/recovery.ts); null = none made yet.
+    db.exec("ALTER TABLE users ADD COLUMN recovery_hash TEXT");
+  }
 }
 
 export const now = () => new Date().toISOString();
