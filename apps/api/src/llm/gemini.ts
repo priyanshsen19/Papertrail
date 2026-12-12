@@ -34,9 +34,13 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 const ANSWER_JSON_SCHEMA = jsonSchema(AnswerSchema);
 const REWRITE_JSON_SCHEMA = jsonSchema(RewriteSchema);
 
+export type ThinkingLevel = "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
+
 export class GeminiModel implements AnswerModel {
   readonly mode = "llm" as const;
   private client: GeminiClient;
+  /** Set once the model rejects a thinking level, so we stop sending one. */
+  private thinkingUnsupported = false;
 
   constructor(
     apiKey: string,
@@ -44,6 +48,11 @@ export class GeminiModel implements AnswerModel {
     private readonly queryModel: string,
     client?: GeminiClient,
     private readonly timeouts: ModelTimeouts = MODEL_TIMEOUTS,
+    /**
+     * Gemini 3 models think before answering, by default at length; for
+     * quoting passages back that mostly adds latency. null sends nothing.
+     */
+    private readonly thinkingLevel: ThinkingLevel | null = "LOW",
   ) {
     // The SDK's default (5 attempts, waits up to 60 s) can retry a rate limit
     // for minutes. Keep retries short; withTimeout bounds the total anyway.
@@ -70,9 +79,10 @@ export class GeminiModel implements AnswerModel {
     maxOutputTokens: number,
     timeoutMs: number,
   ): Promise<z.infer<T>> {
-    let res;
-    try {
-      res = await withTimeout(timeoutMs, (abortSignal) =>
+    const started = Date.now();
+    const phase = schema === (RewriteSchema as z.ZodType) ? "rewrite" : "answer";
+    const call = (withThinking: boolean) =>
+      withTimeout(timeoutMs - (Date.now() - started), (abortSignal) =>
         this.client.models.generateContent({
           model,
           contents: user,
@@ -82,12 +92,30 @@ export class GeminiModel implements AnswerModel {
             responseJsonSchema,
             maxOutputTokens,
             abortSignal,
+            ...(withThinking && this.thinkingLevel ? { thinkingConfig: { thinkingLevel: this.thinkingLevel } } : {}),
           },
         }),
       );
+    let res;
+    try {
+      try {
+        res = await call(!this.thinkingUnsupported);
+      } catch (err) {
+        // Not every model accepts a thinking level; retry once without and remember.
+        if (!this.thinkingUnsupported && this.thinkingLevel && err instanceof ApiError && err.status === 400 && /thinking/i.test(err.message)) {
+          this.thinkingUnsupported = true;
+          console.warn(`[llm] ${model} rejected thinkingLevel ${this.thinkingLevel}; continuing without it`);
+          res = await call(false);
+        } else {
+          throw err;
+        }
+      }
     } catch (err) {
-      throw toModelError(err);
+      const e = toModelError(err);
+      logCall(phase, model, started, `failed (${e.status})`);
+      throw e;
     }
+    logCall(phase, model, started, res.candidates?.[0]?.finishReason ?? "no finish reason");
     if (res.promptFeedback?.blockReason) {
       throw new ModelError("The model declined to answer this question.", 422);
     }
@@ -105,6 +133,11 @@ export class GeminiModel implements AnswerModel {
     if (!result.success) throw new ModelError("The model returned an answer in an unexpected format. Please try again.");
     return result.data;
   }
+}
+
+// Timing only: never the question, document text or key (CLAUDE.md rule 7).
+function logCall(phase: string, model: string, started: number, outcome: string) {
+  console.log(`[llm] gemini ${phase} ${model}: ${((Date.now() - started) / 1000).toFixed(1)}s, ${outcome}`);
 }
 
 function toModelError(err: unknown): ModelError {

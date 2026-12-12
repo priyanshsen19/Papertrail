@@ -22,9 +22,15 @@ export function chatRouter(db: DB, model: AnswerModel, opts: { rateLimit: boolea
   router.post("/ask", limiter, async (req, res) => {
     const user = currentUser(req);
     const body = parseBody(askRequestSchema, req.body);
+    const started = Date.now();
+    // Timing and outcome only: never the question or the answer (CLAUDE.md rule 7).
+    const log = (outcome: string) => console.log(`[api] ask: ${((Date.now() - started) / 1000).toFixed(1)}s, ${outcome}`);
     try {
-      res.json(await answerQuestion(db, model, user.id, body));
+      const answer = await answerQuestion(db, model, user.id, body);
+      log(`${answer.status}${answer.cached ? " (cached)" : ""}`);
+      res.json(answer);
     } catch (err) {
+      log(`error ${err instanceof ModelError ? err.status : 500}`);
       if (err instanceof ModelError) throw new HttpError(err.status, "model_error", err.message);
       throw err;
     }

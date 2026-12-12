@@ -154,3 +154,38 @@ describe("Gemini that never responds", () => {
     }
   });
 });
+
+describe("Gemini thinking level", () => {
+  const answer = json({ status: "insufficient_evidence", answer: "Not stated.", citations: [] });
+
+  it("asks for low thinking by default, and sends nothing when turned off", async () => {
+    const on = fakeClient(() => answer);
+    await new GeminiModel("k", "m", "m", on.client).answer("q", []);
+    expect(on.calls[0]!.config.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+
+    const off = fakeClient(() => answer);
+    await new GeminiModel("k", "m", "m", off.client, undefined, null).answer("q", []);
+    expect(off.calls[0]!.config).not.toHaveProperty("thinkingConfig");
+  });
+
+  it("retries without a thinking level the model rejects, then stops sending it", async () => {
+    const { ApiError } = await import("@google/genai");
+    const { client, calls } = fakeClient((p) => {
+      if (p.config.thinkingConfig) throw new ApiError({ status: 400, message: "Thinking level is not supported for this model." });
+      return answer;
+    });
+    const model = new GeminiModel("k", "m", "m", client);
+    expect((await model.answer("q", [])).status).toBe("insufficient_evidence");
+    await model.answer("q", []);
+    expect(calls.map((c) => "thinkingConfig" in c.config)).toEqual([true, false, false]);
+  });
+
+  it("doesn't mistake other 400s for a thinking problem", async () => {
+    const { ApiError } = await import("@google/genai");
+    const { client, calls } = fakeClient(() => {
+      throw new ApiError({ status: 400, message: "Request contains an invalid argument." });
+    });
+    await expect(new GeminiModel("k", "m", "m", client).answer("q", [])).rejects.toMatchObject({ status: 502 });
+    expect(calls).toHaveLength(1);
+  });
+});

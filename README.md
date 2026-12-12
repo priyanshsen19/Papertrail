@@ -40,12 +40,12 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 63 API tests (offline, no key needed) |
+| `npm test` | 66 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
 
-Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `WEB_HOST`, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
+Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `GEMINI_THINKING_LEVEL` (`minimal` | `low` | `medium` | `high` | `off`; default `low`, because Gemini 3 thinks at length by default, which is slow), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `WEB_HOST`, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
 
 ### Deploying
 
@@ -183,7 +183,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 63 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 66 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.

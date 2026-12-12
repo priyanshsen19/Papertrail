@@ -33,8 +33,18 @@ export interface Config {
   geminiApiKey: string | null;
   geminiModel: string;
   geminiQueryModel: string;
+  /** Gemini thinking level ("MINIMAL" | "LOW" | "MEDIUM" | "HIGH"), or null to send none. */
+  geminiThinkingLevel: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | null;
   answerModel: string;
   queryModel: string;
+}
+
+function parseThinkingLevel(raw: string | undefined): Config["geminiThinkingLevel"] {
+  const value = raw?.trim().toUpperCase();
+  if (!value) return "LOW";
+  if (value === "OFF" || value === "NONE") return null;
+  if (value === "MINIMAL" || value === "LOW" || value === "MEDIUM" || value === "HIGH") return value;
+  return "LOW";
 }
 
 function pickProvider(gemini: string | null, anthropic: string | null): Config["provider"] {
@@ -69,6 +79,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     geminiApiKey,
     geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
     geminiQueryModel: process.env.GEMINI_QUERY_MODEL?.trim() || process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
+    geminiThinkingLevel: parseThinkingLevel(process.env.GEMINI_THINKING_LEVEL),
     answerModel: process.env.ANTHROPIC_MODEL?.trim() || "claude-opus-5-5",
     queryModel: process.env.ANTHROPIC_QUERY_MODEL?.trim() || "claude-haiku-5-5",
     ...overrides,
