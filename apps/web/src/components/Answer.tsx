@@ -157,7 +157,15 @@ export function AnswerView({ response, docsById }: { response: AskResponse; docs
   function cite(label: string) {
     setOpenLabel(label);
     const c = response.citations.find((x) => x.label === label);
-    if (c) document.getElementById(`cite-${c.label}-${c.documentId}-card`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const card = c ? document.getElementById(`cite-${c.label}-${c.documentId}-card`) : null;
+    // Scroll the chat list only (scrollIntoView would move the page in Safari).
+    const box = card?.closest<HTMLElement>("[data-scroll-container]");
+    if (card && box) {
+      const r = card.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      if (r.top < b.top) box.scrollBy({ top: r.top - b.top - 8, behavior: "smooth" });
+      else if (r.bottom > b.bottom) box.scrollBy({ top: r.bottom - b.bottom + 8, behavior: "smooth" });
+    }
   }
 
   if (reliesOnDeleted) {

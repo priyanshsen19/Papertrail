@@ -25,7 +25,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
   const [question, setQuestion] = useState("");
   const [scope, setScope] = useState<string>("all");
   const nextId = useRef(1);
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const ready = documents.filter((d) => d.status === "ready");
@@ -38,8 +38,12 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
   }, [scope, docsById]);
 
   useEffect(() => {
-    // After layout, so the newly rendered answer is fully in view.
-    requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: "end" }));
+    // After layout, so the newly rendered answer is fully in view. Scroll only
+    // the chat list: scrollIntoView would also scroll the page itself in Safari.
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (list) list.scrollTop = list.scrollHeight;
+    });
   }, [turns]);
 
   async function ask(q: string) {
@@ -74,7 +78,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
       <h2 id="chat-heading" className="sr-only">
         Ask your documents
       </h2>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6" aria-live="polite">
+      <div ref={listRef} data-scroll-container className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6" aria-live="polite">
         {turns.length === 0 ? (
           <div className="mx-auto max-w-lg py-10 text-center">
             <p className="text-lg font-semibold">Ask a question about your documents</p>
@@ -134,7 +138,6 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
             ))}
           </ol>
         )}
-        <div ref={bottomRef} />
       </div>
 
       <form

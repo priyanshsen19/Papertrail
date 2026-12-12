@@ -78,7 +78,9 @@ export default function Workspace() {
   }
 
   return (
-    <div className="flex h-dvh flex-col">
+    // The page itself never scrolls (overflow: clip also blocks programmatic
+    // scrolling); only the document list and the chat scroll, inside their panels.
+    <div className="flex h-dvh flex-col overflow-clip">
       <header className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3">
         <Logo small />
         <div className="flex items-center gap-3 text-sm">
@@ -122,7 +124,7 @@ export default function Workspace() {
         ))}
       </div>
 
-      <main className="flex min-h-0 flex-1 gap-4 p-4 lg:grid lg:grid-cols-[22rem_1fr]">
+      <main className="flex min-h-0 flex-1 gap-4 p-4 lg:grid lg:grid-cols-[22rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
         <div className={`${tab === "docs" ? "flex" : "hidden"} min-h-0 w-full flex-col lg:flex`}>
           <DocumentsPanel documents={documents} loaded={loaded} maxUploadMb={health?.maxUploadMb ?? 25} onChanged={onChanged} />
         </div>

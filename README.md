@@ -57,7 +57,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 83 API tests (offline, no key needed) |
+| `npm test` | 84 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -138,7 +138,7 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
 
 **Offline fallback** (`src/fallback.ts`): if the model can't answer because the service is unavailable (rate limit, used-up daily quota, time limit, outage or broken output), the question doesn't fail. The response says why, in words the user can act on, and then:
 - if a few sentences clearly match the question, they're quoted verbatim, as in extractive mode;
-- otherwise it lists the documents that best match the question, where a question word in a document's title counts extra, and shows their matching passages. These are labelled as matches, not as an answer.
+- otherwise it shows the passages of the documents that best match the question, labelled as matches, not as an answer. If the question names a document (words of its title, e.g. "the take-home assignment"), only that document is shown; otherwise only documents whose passages match nearly as well as the best one.
 
 No model is involved and nothing is in our own words. Every quote still goes through `verifyAnswer`, the passages come from the same scoped retrieval, and fallback responses are never cached. When Google says the daily quota is used up, the app stops calling Gemini until the reset, so questions don't wait to be refused. A model that *declined* to answer is not overridden.
 
@@ -218,7 +218,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 83 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 84 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.

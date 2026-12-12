@@ -150,7 +150,7 @@ export function DocumentsPanel({
         </ul>
       )}
 
-      <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
+      <div className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
         {!loaded ? (
           <p className="py-6 text-center text-sm text-stone-500">Loading documents…</p>
         ) : documents.length === 0 ? (

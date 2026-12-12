@@ -6,9 +6,10 @@
  * No model is involved, and nothing is written in our own words:
  *   1. If a few sentences clearly match the question, they are quoted, exactly
  *      as the offline extractive mode does.
- *   2. Otherwise the retrieved passages are grouped by the documents that best
- *      match the question (a word of the question in a document's title counts
- *      extra) and shown as related passages, explicitly not as an answer.
+ *   2. Otherwise the passages of the documents that best match the question
+ *      are shown as related passages, explicitly not as an answer: documents
+ *      named in the question (title words) first and alone, else only those
+ *      whose passages match nearly as well as the best.
  *
  * Only passages from retrieveContext (searchChunks plus section expansion) are
  * used, and the result goes through verifyAnswer like any model output.
@@ -18,8 +19,12 @@ import { ExtractiveModel } from "./llm/extractive.ts";
 import type { ModelAnswer, PromptSource } from "./llm/types.ts";
 import { contentTokens, stem } from "./textutil.ts";
 
-/** At most this many documents and passages are offered as related content. */
-export const RELATED = { documents: 3, passages: 8, excerptChars: 220 };
+/**
+ * At most this many documents and passages are offered as related content.
+ * Without a title match, another document is shown only if its best passage
+ * scores at least `minRelativeScore` of the best passage overall (BM25).
+ */
+export const RELATED = { documents: 3, passages: 8, excerptChars: 220, minRelativeScore: 0.5 };
 
 const extractive = new ExtractiveModel();
 
@@ -50,19 +55,35 @@ function pages(list: RetrievedChunk[]): string {
   return lo === hi ? ` (p. ${lo})` : ` (pp. ${lo}–${hi})`;
 }
 
+/**
+ * Which documents to offer. A document named in the question ("the take-home
+ * assignment", "the BHEL syllabus") is what the user means: if any titles
+ * match, only the best-matching titles are shown. Otherwise, documents whose
+ * best passage is clearly weaker than the top one are left out, rather than
+ * filling the list with loosely related files.
+ */
 export function relatedPassages(question: string, chunks: RetrievedChunk[]): ModelAnswer {
   const qTerms = new Set(contentTokens(question).map(stem));
-  const docs = new Map<string, { title: string; first: number; chunks: { c: RetrievedChunk; label: string }[] }>();
+  const docs = new Map<string, { title: string; first: number; best: number; chunks: { c: RetrievedChunk; label: string }[] }>();
   chunks.forEach((c, i) => {
-    const d = docs.get(c.documentId) ?? { title: c.documentTitle, first: i, chunks: [] };
+    const d = docs.get(c.documentId) ?? { title: c.documentTitle, first: i, best: 0, chunks: [] };
     d.chunks.push({ c, label: `S${i + 1}` });
+    // BM25 scores are negative (lower is better); passages added by section expansion score 0.
+    d.best = Math.min(d.best, c.score);
     docs.set(c.documentId, d);
   });
-  const titleHits = (title: string) => contentTokens(title).map(stem).filter((t) => qTerms.has(t)).length;
-  const ranked = [...docs.values()]
+  const titleHits = (title: string) => new Set(contentTokens(title).map(stem).filter((t) => qTerms.has(t))).size;
+  let ranked = [...docs.values()]
     .map((d) => ({ ...d, hits: titleHits(d.title) }))
-    .sort((a, b) => b.hits - a.hits || b.chunks.length - a.chunks.length || a.first - b.first)
-    .slice(0, RELATED.documents);
+    .sort((a, b) => b.hits - a.hits || a.best - b.best || a.first - b.first);
+  const topHits = ranked[0]?.hits ?? 0;
+  if (topHits > 0) {
+    ranked = ranked.filter((d) => d.hits === topHits);
+  } else {
+    const top = Math.min(...ranked.map((d) => d.best));
+    if (top < 0) ranked = ranked.filter((d) => d.best <= top * RELATED.minRelativeScore);
+  }
+  ranked = ranked.slice(0, RELATED.documents);
 
   const citations: ModelAnswer["citations"] = [];
   const lines: string[] = [];

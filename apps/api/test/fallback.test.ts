@@ -4,7 +4,7 @@ import { RELATED, excerpt, relatedPassages } from "../src/fallback.ts";
 import type { RetrievedChunk } from "../src/retrieval.ts";
 
 let id = 0;
-const chunk = (documentId: string, documentTitle: string, text: string, page: number): RetrievedChunk => ({
+const chunk = (documentId: string, documentTitle: string, text: string, page: number, score = -1): RetrievedChunk => ({
   id: ++id,
   versionId: `v-${documentId}`,
   ordinal: id,
@@ -16,24 +16,31 @@ const chunk = (documentId: string, documentTitle: string, text: string, page: nu
   section: null,
   text,
   instructionLike: false,
-  score: -1,
+  score,
 });
 
 describe("related passages (offline fallback)", () => {
-  it("puts the document whose title matches the question first, then the one with most matches", () => {
+  it("shows only the documents the question names when titles match", () => {
     const chunks = [
-      chunk("a", "SSC Physics Paper", "Engineering mathematics question one.", 3),
-      chunk("a", "SSC Physics Paper", "Engineering mathematics question two.", 4),
-      chunk("a", "SSC Physics Paper", "Engineering mathematics question three.", 5),
-      chunk("b", "BHEL ET Exam Syllabus", "CSE & IT Engineering–Syllabus\nTopic 1: Programming", 7),
-      chunk("b", "BHEL ET Exam Syllabus", "Topic 4: Operating Systems", 8),
-      chunk("c", "Unrelated notes", "Engineering notes.", 1),
+      chunk("a", "05 Interview Prep 150 Questions", "Design CI/CD for a chat agent.", 41, -9),
+      chunk("b", "ViralLens Take-Home Chat With Your Documents", "Build an app where anyone can sign up.", 1, -4),
+      chunk("b", "ViralLens Take-Home Chat With Your Documents", "What to submit: your repo.", 2, -3),
+      chunk("c", "bhel ET Exam Syllabus", "Computer programming.", 7, -2),
     ];
-    const out = relatedPassages("full syllabus for CS/IT engineering BHEL exam", chunks);
+    const out = relatedPassages("what languages are used in the take home chat assignment?", chunks);
     expect(out.status).toBe("insufficient_evidence");
-    const lines = out.answer.split("\n").filter((l) => l.startsWith("•"));
-    expect(lines).toEqual(["• BHEL ET Exam Syllabus (pp. 7–8)", "• SSC Physics Paper (pp. 3–5)", "• Unrelated notes (p. 1)"]);
-    expect(out.citations.map((c) => c.source_id)).toEqual(["S4", "S5", "S1", "S2", "S3", "S6"]);
+    expect(out.answer.split("\n").filter((l) => l.startsWith("•"))).toEqual(["• ViralLens Take-Home Chat With Your Documents (pp. 1–2)"]);
+    expect(out.citations.map((c) => c.source_id)).toEqual(["S2", "S3"]);
+  });
+
+  it("without a title match, leaves out documents that match much more weakly than the best", () => {
+    const chunks = [
+      chunk("a", "Policy", "Hotel caps per night.", 3, -8),
+      chunk("b", "Handbook", "Hotel bookings go through the portal.", 5, -6),
+      chunk("c", "Notes", "A hotel was mentioned once.", 1, -1),
+    ];
+    const lines = relatedPassages("nightly hotel limits", chunks).answer.split("\n").filter((l) => l.startsWith("•"));
+    expect(lines).toEqual(["• Policy (p. 3)", "• Handbook (p. 5)"]);
   });
 
   it("offers at most a few documents and passages, each quoted verbatim", () => {
