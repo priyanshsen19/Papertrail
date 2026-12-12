@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { DocumentListResponse, DocumentSummary, HealthResponse, User } from "@papertrail/shared";
 import { ChatPanel } from "@/components/ChatPanel";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
@@ -57,6 +58,25 @@ export default function Workspace() {
     if (doc) setDocuments((ds) => [doc, ...ds.filter((d) => d.id !== doc.id)]);
     if (removedId) setDocuments((ds) => ds.filter((d) => d.id !== removedId));
     void refresh();
+  }
+
+  // The empty chat's "Upload" button: show the library (on phones it's a
+  // separate tab) and open its file picker, in the same tap so the browser
+  // allows the picker. flushSync renders the tab before the click.
+  // Once something they uploaded this way is ready, take them back to Ask.
+  const returnToChat = useRef(false);
+  const anyReady = documents.some((d) => d.status === "ready");
+  useEffect(() => {
+    if (anyReady && returnToChat.current) {
+      returnToChat.current = false;
+      setTab("chat");
+    }
+  }, [anyReady]);
+
+  function startUpload() {
+    returnToChat.current = true;
+    flushSync(() => setTab("docs"));
+    document.getElementById("upload-input")?.click();
   }
 
   async function logout() {
@@ -156,7 +176,7 @@ export default function Workspace() {
           <DocumentsPanel documents={documents} loaded={loaded} maxUploadMb={health?.maxUploadMb ?? 25} onChanged={onChanged} />
         </div>
         <div className={`${tab === "chat" ? "flex" : "hidden"} min-h-0 w-full flex-col lg:flex`}>
-          <ChatPanel documents={documents} docsById={docsById} />
+          <ChatPanel documents={documents} docsById={docsById} onUpload={startUpload} />
         </div>
       </main>
     </div>

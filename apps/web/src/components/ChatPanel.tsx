@@ -21,7 +21,16 @@ const EXAMPLES = [
   "Who has to approve this, and above what amount?",
 ];
 
-export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[]; docsById: Map<string, DocumentSummary> }) {
+export function ChatPanel({
+  documents,
+  docsById,
+  onUpload,
+}: {
+  documents: DocumentSummary[];
+  docsById: Map<string, DocumentSummary>;
+  /** Opens the file picker (and, on phones, shows the library). */
+  onUpload: () => void;
+}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [question, setQuestion] = useState("");
   const [scope, setScope] = useState<string>("all");
@@ -97,11 +106,26 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
               you’ll hear that instead of a guess.
             </p>
             {ready.length === 0 ? (
-              <p className="mt-6 rounded-xl bg-stone-100 px-4 py-3 text-sm text-stone-600">
-                {processing.length
-                  ? "Your documents are still processing. You can ask once one shows Ready."
-                  : "Upload a document to get started."}
-              </p>
+              processing.length ? (
+                <p className="mt-6 flex items-center gap-2 rounded-xl bg-stone-100 px-4 py-3 text-sm text-stone-600" role="status">
+                  <span aria-hidden="true" className="h-2 w-2 animate-pulse rounded-full bg-accent" />
+                  Reading your documents… You can ask as soon as one shows Ready.
+                </p>
+              ) : (
+                <div className="mt-7 flex w-full flex-col items-center">
+                  <button
+                    type="button"
+                    onClick={onUpload}
+                    className="inline-flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3.5 text-base font-semibold text-white shadow-sm transition-colors hover:bg-accent-deep sm:w-auto sm:text-sm"
+                  >
+                    <svg viewBox="0 0 20 20" className="h-5 w-5" aria-hidden="true">
+                      <path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5M4 13.5V15a1 1 0 001 1h10a1 1 0 001-1v-1.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    {documents.length ? "Upload a document" : "Upload your first document"}
+                  </button>
+                  <p className="mt-2.5 text-xs text-stone-500">PDF, Markdown or text. Then ask anything about it.</p>
+                </div>
+              )
             ) : (
               <div className="mt-6 flex flex-wrap justify-center gap-2">
                 {EXAMPLES.map((e) => (
