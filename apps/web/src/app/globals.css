@@ -24,3 +24,21 @@ body {
 dialog::backdrop {
   background: rgb(28 25 23 / 0.45);
 }
+
+/*
+ * The signed-in app is a fixed frame: the header stays put, and only the
+ * document list and the chat scroll, each on its own. The frame is pinned to
+ * the window (position: fixed), and the page under it is locked so Safari
+ * can't scroll or rubber-band it when a panel reaches its end.
+ */
+html:has(.app-frame),
+html:has(.app-frame) body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.app-frame {
+  position: fixed;
+  inset: 0;
+}
