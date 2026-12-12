@@ -17,9 +17,10 @@ const BCRYPT_ROUNDS = 12;
 const OAUTH_COOKIE = "pt_oauth";
 const OAUTH_COOKIE_PATH = "/api/auth/google";
 const OAUTH_MINUTES = 10;
-const RESET_MINUTES = 30;
-/** Reset emails per account per hour, so the form can't be used to flood someone's inbox. */
-const RESETS_PER_HOUR = 3;
+/** How long an emailed reset link stays valid. */
+export const RESET_MINUTES = 2;
+/** At most one reset email per account per this many minutes, so the form can't flood an inbox. */
+const RESET_COOLDOWN_MINUTES = 2;
 
 declare module "express-serve-static-core" {
   interface Request {
@@ -152,11 +153,11 @@ export function authRouter(db: DB, config: Config, opts: AuthOptions) {
     const user = db.prepare<[string], { id: string; email: string }>("SELECT id, email FROM users WHERE email = ?").get(email);
     if (user) {
       db.prepare("DELETE FROM password_resets WHERE expires_at <= ?").run(now());
-      const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+      const cooldownStart = new Date(Date.now() - RESET_COOLDOWN_MINUTES * 60_000).toISOString();
       const recent = (
-        db.prepare("SELECT COUNT(*) AS n FROM password_resets WHERE user_id = ? AND created_at > ?").get(user.id, hourAgo) as { n: number }
+        db.prepare("SELECT COUNT(*) AS n FROM password_resets WHERE user_id = ? AND created_at > ?").get(user.id, cooldownStart) as { n: number }
       ).n;
-      if (recent >= RESETS_PER_HOUR) {
+      if (recent > 0) {
         logEvent("auth-reset", { outcome: "throttled", user: user.id });
       } else {
         const token = crypto.randomBytes(32).toString("base64url");
@@ -178,7 +179,7 @@ export function authRouter(db: DB, config: Config, opts: AuthOptions) {
             text: [
               "Someone (hopefully you) asked to reset the password for your Papertrail account.",
               "",
-              `Set a new password here. The link works once, for ${RESET_MINUTES} minutes:`,
+              `Set a new password here. The link expires in ${RESET_MINUTES} minutes and can be used one time (you can ask for a new one any time after that):`,
               link,
               "",
               "If you didn't ask for this, ignore this email; your password stays the same.",

@@ -69,7 +69,7 @@ export function ForgotPasswordForm() {
     return (
       <AuthShell title="Check your email" subtitle={`If there's a Papertrail account for ${email}, we've sent it a link.`}>
         <div className="mt-8 rounded-xl bg-accent-soft px-4 py-3.5 text-sm text-accent-deep">
-          The link works once, for 30 minutes. Nothing there? Check your spam folder, or try again in a minute.
+          The link expires in 2 minutes, so open it soon. Nothing there? Check your spam folder; you can send a new link after 2 minutes.
         </div>
         <button type="button" onClick={() => setSent(false)} className="mt-4 text-sm font-semibold text-accent hover:underline">
           Use a different email
@@ -143,7 +143,7 @@ export function ResetPasswordForm() {
 
   if (token === null || expired) {
     return (
-      <AuthShell title="This link doesn't work" subtitle="Reset links work once, for 30 minutes.">
+      <AuthShell title="This link doesn't work" subtitle="Reset links expire after 2 minutes, and each one can be used one time.">
         <Link href="/forgot-password" className={`mt-8 block text-center ${primaryButtonClass}`}>
           Send a new link
         </Link>

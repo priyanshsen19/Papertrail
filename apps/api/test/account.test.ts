@@ -97,9 +97,20 @@ describe("forgot password", () => {
     const fake = "x".repeat(43);
     expect((await request(ctx.app).post("/api/auth/reset").send({ token: fake, password: "new password 123" })).status).toBe(400);
 
+    // One email per account every 2 minutes; the link itself lasts 2 minutes.
     outbox.length = 0;
     for (let i = 0; i < 5; i++) await request(ctx.app).post("/api/auth/forgot").send({ email }).expect(200);
-    expect(outbox).toHaveLength(3);
+    expect(outbox).toHaveLength(1);
+    const row = ctx.db.prepare("SELECT created_at, expires_at FROM password_resets WHERE user_id = ?").get(userId) as {
+      created_at: string;
+      expires_at: string;
+    };
+    expect(Date.parse(row.expires_at) - Date.parse(row.created_at)).toBeLessThanOrEqual(2 * 60_000 + 1000);
+    // Two minutes later a new link can be sent.
+    const earlier = new Date(Date.now() - 2 * 60_000 - 1000).toISOString();
+    ctx.db.prepare("UPDATE password_resets SET created_at = ?, expires_at = ? WHERE user_id = ?").run(earlier, earlier, userId);
+    await request(ctx.app).post("/api/auth/forgot").send({ email }).expect(200);
+    expect(outbox).toHaveLength(2);
   });
 });
 
