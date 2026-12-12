@@ -18,3 +18,6 @@ apps/api/test-data/
 
 .DS_Store
 *.log
+
+# Written by `next dev` on every run
+apps/web/AGENTS.md
