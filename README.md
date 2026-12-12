@@ -18,7 +18,9 @@ Built for the ViralLens take-home ("Chat With Your Documents"). TypeScript throu
 
 ## Live demo
 
-**https://property-chowder-tiptop.ngrok-free.dev**
+**App:** https://property-chowder-tiptop.ngrok-free.dev
+
+**Demo video:** [https://drive.google.com/file/d/1e-y3eplJjxiGtndPHy8B223UpBBkEV1f/view?usp=sharing](https://drive.google.com/file/d/1e-y3eplJjxiGtndPHy8B223UpBBkEV1f/view?usp=sharing)
 
 - **Hosting:** it runs on my own laptop, behind an ngrok tunnel. I couldn't get a free cloud host that fits this app (see [Deploying](#deploying)). It's online while the laptop is on; if it's down, [Quick start](#quick-start) runs the same app locally with one command.
 - **First visit:** ngrok's free plan shows a one-time "You are about to visit…" page. Click **Visit Site**.
@@ -282,6 +284,8 @@ I also drove the full journey in a real browser (Playwright, against `npm start`
 - [`docs/ai-setup.md`](docs/ai-setup.md): how AI was used, the main prompt, and **where the AI was wrong and how it was caught**.
 
 ## Demo
+
+**Video:** [watch the walkthrough on Google Drive](https://drive.google.com/file/d/1e-y3eplJjxiGtndPHy8B223UpBBkEV1f/view?usp=sharing).
 
 [`docs/demo-script.md`](docs/demo-script.md): a ~4-minute walkthrough using the sample files, ending with the decision I'd defend hardest.
 
