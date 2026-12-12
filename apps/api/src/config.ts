@@ -30,7 +30,8 @@ export interface Config {
   /** Which provider answers: chosen by LLM_PROVIDER, else whichever key is set. */
   provider: "gemini" | "anthropic" | "extractive";
   anthropicApiKey: string | null;
-  geminiApiKey: string | null;
+  /** One or more keys (GEMINI_API_KEY=key1,key2): tried in order, failing over on quota or key errors. */
+  geminiApiKeys: string[];
   geminiModel: string;
   geminiQueryModel: string;
   /** Gemini thinking level ("MINIMAL" | "LOW" | "MEDIUM" | "HIGH"), or null to send none. */
@@ -47,7 +48,12 @@ function parseThinkingLevel(raw: string | undefined): Config["geminiThinkingLeve
   return "LOW";
 }
 
-function pickProvider(gemini: string | null, anthropic: string | null): Config["provider"] {
+/** Comma-, space- or newline-separated keys; duplicates dropped, order kept. */
+export function parseKeys(raw: string | undefined): string[] {
+  return [...new Set((raw ?? "").split(/[\s,;]+/).map((k) => k.trim()).filter(Boolean))];
+}
+
+function pickProvider(gemini: boolean, anthropic: string | null): Config["provider"] {
   const wanted = process.env.LLM_PROVIDER?.trim().toLowerCase();
   if (wanted === "gemini" || wanted === "anthropic" || wanted === "extractive") return wanted;
   if (gemini) return "gemini";
@@ -67,16 +73,16 @@ function parseTrustProxy(raw: string | undefined): string | number {
 export function loadConfig(overrides: Partial<Config> = {}): Config {
   const dataDir = process.env.DATA_DIR ?? "./data";
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
-  const geminiApiKey = process.env.GEMINI_API_KEY?.trim() || null;
+  const geminiApiKeys = parseKeys(process.env.GEMINI_API_KEY);
   return {
     port: int("API_PORT", 4000),
     dataDir: path.isAbsolute(dataDir) ? dataDir : path.join(repoRoot, dataDir),
     maxUploadBytes: int("MAX_UPLOAD_MB", 25) * 1024 * 1024,
     cookieSecure: process.env.COOKIE_SECURE === "true",
     trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
-    provider: pickProvider(geminiApiKey, anthropicApiKey),
+    provider: pickProvider(geminiApiKeys.length > 0, anthropicApiKey),
     anthropicApiKey,
-    geminiApiKey,
+    geminiApiKeys,
     geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
     geminiQueryModel: process.env.GEMINI_QUERY_MODEL?.trim() || process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",
     geminiThinkingLevel: parseThinkingLevel(process.env.GEMINI_THINKING_LEVEL),

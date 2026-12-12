@@ -57,6 +57,8 @@ export class GeminiModel implements AnswerModel {
      * quoting passages back that mostly adds latency. null sends nothing.
      */
     private readonly thinkingLevel: ThinkingLevel | null = "LOW",
+    /** Which key of a pool this is ("2/3"), for log lines; never the key itself. */
+    private readonly keyLabel?: string,
   ) {
     // The SDK's default (5 attempts, waits up to 60 s) can retry a rate limit
     // for minutes. Keep retries short; withTimeout bounds the total anyway.
@@ -72,7 +74,7 @@ export class GeminiModel implements AnswerModel {
       this.dailyLimit = null;
       return;
     }
-    logEvent("llm", { provider: "gemini", model, phase, time: "0.0s", outcome: "skipped", reason: "daily-limit" });
+    logEvent("llm", { provider: "gemini", key: this.keyLabel, model, phase, time: "0.0s", outcome: "skipped", reason: "daily-limit" });
     throw this.dailyLimit.error;
   }
 
@@ -81,8 +83,8 @@ export class GeminiModel implements AnswerModel {
     // Rate-limited recently: the rewrite is optional (retrieval falls back to the
     // raw question), so leave the remaining quota for the answer itself.
     if (Date.now() < this.rateLimitedUntil) {
-      logEvent("llm", { provider: "gemini", model: this.queryModel, phase: "rewrite", time: "0.0s", outcome: "skipped", reason: "rate-limited" });
-      throw new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503);
+      logEvent("llm", { provider: "gemini", key: this.keyLabel, model: this.queryModel, phase: "rewrite", time: "0.0s", outcome: "skipped", reason: "rate-limited" });
+      throw new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503, true);
     }
     const out = await this.generate(this.queryModel, REWRITE_SYSTEM_PROMPT, buildRewriteUserMessage(question, previousQuestions), REWRITE_JSON_SCHEMA, RewriteSchema, 2000, this.timeouts.rewriteMs);
     return { query: out.query, keywords: out.keywords.slice(0, 10) };
@@ -135,7 +137,7 @@ export class GeminiModel implements AnswerModel {
           // Not every model accepts every thinking level: drop that one and try the next.
           if (level && err instanceof ApiError && err.status === 400 && /thinking/i.test(err.message)) {
             this.rejectedLevels.add(level);
-            logEvent("llm-warning", { provider: "gemini", model, phase, issue: "thinking-level-rejected", level });
+            logEvent("llm-warning", { provider: "gemini", key: this.keyLabel, model, phase, issue: "thinking-level-rejected", level });
             continue;
           }
           throw err;
@@ -153,12 +155,13 @@ export class GeminiModel implements AnswerModel {
           this.dailyLimit = { until: Date.now() + seconds * 1000, error: e };
         }
       }
-      logEvent("llm", { provider: "gemini", model, phase, time: secondsSince(started), outcome: e.status === 504 ? "timeout" : `error-${e.status}`, reason: errorKind(err), ...quota });
+      logEvent("llm", { provider: "gemini", key: this.keyLabel, model, phase, time: secondsSince(started), outcome: e.status === 504 ? "timeout" : `error-${e.status}`, reason: errorKind(err), ...quota });
       throw e;
     }
     if (!res) throw new ModelError("The answer service returned an error. Please try again.");
     logEvent("llm", {
       provider: "gemini",
+      key: this.keyLabel,
       model,
       phase,
       time: secondsSince(started),
@@ -236,10 +239,10 @@ function toModelError(err: unknown): ModelError {
   if (err instanceof ModelError) return err;
   if (err instanceof ApiError) {
     if (err.status === 400 && /api key/i.test(err.message)) {
-      return new ModelError("The answer service rejected the server's API key. Check GEMINI_API_KEY in .env.", 503);
+      return new ModelError("The answer service rejected the server's API key. Check GEMINI_API_KEY in .env.", 503, true);
     }
     if (err.status === 401 || err.status === 403) {
-      return new ModelError("The answer service rejected the server's API key. Check GEMINI_API_KEY in .env.", 503);
+      return new ModelError("The answer service rejected the server's API key. Check GEMINI_API_KEY in .env.", 503, true);
     }
     if (err.status === 404) return new ModelError("The configured model isn't available. Check GEMINI_MODEL in .env.", 503);
     if (err.status === 429) {
@@ -249,9 +252,10 @@ function toModelError(err: unknown): ModelError {
         return new ModelError(
           `The answer service's daily limit for this app has been used up${hours ? `; it resets in about ${hours} hour${hours === 1 ? "" : "s"}` : " for today"}.`,
           503,
+          true,
         );
       }
-      return new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503);
+      return new ModelError("The answer service is rate-limited right now. Wait a moment and try again.", 503, true);
     }
     return new ModelError("The answer service returned an error. Please try again.", 502);
   }

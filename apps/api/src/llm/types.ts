@@ -40,6 +40,11 @@ export class ModelError extends Error {
   constructor(
     message: string,
     public readonly status = 502,
+    /**
+     * The failure belongs to the API key, not the request: rate-limited, daily
+     * quota used up, or key rejected. Another key may succeed (llm/pool.ts).
+     */
+    public readonly keyProblem = false,
   ) {
     super(message);
   }

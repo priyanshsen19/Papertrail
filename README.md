@@ -49,6 +49,8 @@ For written answers, put a **Gemini** API key (or an Anthropic one) in `.env` an
 GEMINI_API_KEY=your-key-here
 ```
 
+**Several keys:** `GEMINI_API_KEY=first-key,second-key` makes a failover pool (`src/llm/pool.ts`). Keys are used in order; when one is rate-limited, out of daily quota or rejected, the same request moves to the next key, and the spent key waits its turn. Timeouts and overload errors don't switch keys, since another key wouldn't fix them. Google counts quota **per Cloud project**, so only keys from different projects add capacity. Use keys you're entitled to use; creating projects just to stack free quota may break Google's terms. Logs name keys by position (`key=2/3`), never by value.
+
 Without a key the app still works end to end in **extractive mode**: instead of a written answer it shows the best-matching sentences verbatim (with the same citations and abstention rules) and a banner says so.
 
 **Try it:** sample PDFs are in `samples/` — a 3-page travel policy with a rate table (`v1` and `v2` with changed numbers), a vendor proposal containing a prompt-injection paragraph, a scanned PDF with no text layer, and a PDF whose second page is an image. Suggested questions are in [docs/demo-script.md](docs/demo-script.md).
@@ -57,7 +59,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 87 API tests (offline, no key needed) |
+| `npm test` | 94 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -219,7 +221,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 87 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 94 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
