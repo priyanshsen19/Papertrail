@@ -57,7 +57,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 84 API tests (offline, no key needed) |
+| `npm test` | 87 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -117,6 +117,7 @@ The browser only ever talks to one origin; Next.js proxies `/api/*` to Express, 
 2. **Extract** (`src/extract/pdf.ts`), in an in-process background queue. pdf.js gives positioned text fragments; Papertrail rebuilds the layout itself:
    - fragments are grouped into visual lines by baseline;
    - a wide horizontal gap starts a new cell, and runs of multi-cell lines become **table rows** rendered as `| London | $280 | $75 | $60 |`, so a row is never split from its values;
+   - a row label printed vertically centred beside a value that wraps onto two lines (which line-by-line reading would drop mid-sentence: "an Express Stack backend") is read as that row's first cell, with the two halves of the value joined;
    - short lines set noticeably larger than body text become **headings** (used as the citation's "section");
    - each page is checked: no text → reported as unsearchable (likely scanned); private-use/`(cid:…)` glyphs → "may be garbled"; >1000 pages → truncated with a warning. All pages unreadable → `failed` with a specific reason.
 3. **Chunk** (`src/chunking.ts`): ~1,200-character passages built from whole lines, with ~200 characters of overlap, never crossing a page (so every citation is one page) and starting a new chunk at each heading. When a long table is split, **the header row is repeated** at the top of the next chunk so numbers keep their column meaning.
@@ -218,7 +219,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 84 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 87 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.

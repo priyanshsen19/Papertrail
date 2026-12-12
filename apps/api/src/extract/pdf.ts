@@ -34,6 +34,13 @@ interface RawLine {
   size: number;
 }
 
+/** A line with its position, while lines are still being assembled. */
+interface PlacedLine extends RawLine {
+  y: number;
+  minX: number;
+  maxX: number;
+}
+
 let pdfjsPromise: Promise<typeof import("pdfjs-dist/legacy/build/pdf.mjs")> | null = null;
 const loadPdfjs = () => (pdfjsPromise ??= import("pdfjs-dist/legacy/build/pdf.mjs"));
 
@@ -148,7 +155,7 @@ export function buildLines(frags: Frag[]): RawLine[] {
     }
   }
 
-  const lines: RawLine[] = [];
+  const placed: PlacedLine[] = [];
   for (const group of groups) {
     group.sort((a, b) => a.x - b.x);
     const size = Math.max(...group.map((f) => f.size));
@@ -171,9 +178,62 @@ export function buildLines(frags: Frag[]): RawLine[] {
     }
     if (cell.trim()) cells.push(cell.trim());
     const cleaned = cells.map((c) => c.replace(/\s+/g, " ")).filter(Boolean);
-    if (cleaned.length) lines.push({ cells: cleaned, size });
+    if (!cleaned.length) continue;
+    const minX = Math.min(...group.map((f) => f.x));
+    const maxX = Math.max(...group.map((f) => f.x + f.w));
+    placed.push({ cells: cleaned, size, y: group[0]!.y, minX, maxX });
   }
-  return lines;
+  return mergeCenteredLabels(placed).map(({ cells, size }) => ({ cells, size }));
+}
+
+/**
+ * A table row whose value wraps onto two lines often has its label centred
+ * vertically, so it sits on its own line between the two halves of the value:
+ *
+ *     TypeScript throughout: a Next.js and Tailwind CSS frontend, an Express
+ *   Stack
+ *     backend. Everything else is your choice
+ *
+ * Read line by line, the label lands mid-sentence ("an Express Stack backend"),
+ * and a model quoting the sentence as printed can't be verified. So a line that
+ * sits entirely left of the lines just above and below it, when those two are
+ * consecutive lines of one column, is read as the label of that row:
+ * "| Stack | TypeScript throughout: ... an Express backend. Everything else is your choice |".
+ */
+function mergeCenteredLabels(lines: PlacedLine[]): PlacedLine[] {
+  const out: PlacedLine[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const above = out[out.length - 1];
+    const label = lines[i]!;
+    const below = lines[i + 1];
+    const isLabel =
+      above &&
+      below &&
+      label.cells.length === 1 &&
+      above.cells.length === 1 &&
+      below.cells.length === 1 &&
+      label.cells[0]!.length <= 40 &&
+      // The label is left of both halves, which start in the same column...
+      label.maxX + label.size < Math.min(above.minX, below.minX) &&
+      Math.abs(above.minX - below.minX) <= 0.5 * label.size &&
+      // ...and those halves are consecutive lines, with the label between them.
+      above.y - below.y <= 2.5 * Math.max(above.size, below.size) &&
+      above.y > label.y &&
+      label.y > below.y;
+    if (isLabel) {
+      out[out.length - 1] = {
+        cells: [label.cells[0]!, `${above.cells[0]} ${below.cells[0]}`],
+        size: Math.max(above.size, label.size, below.size),
+        y: above.y,
+        minX: label.minX,
+        maxX: Math.max(above.maxX, below.maxX),
+      };
+      i++; // the lower half is consumed
+    } else {
+      out.push(label);
+    }
+  }
+  return out;
 }
 
 /**
