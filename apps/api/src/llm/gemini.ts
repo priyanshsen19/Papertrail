@@ -13,6 +13,7 @@ import {
   buildRewriteUserMessage,
 } from "./prompt.ts";
 import { AnswerSchema, RewriteSchema } from "./schemas.ts";
+import { logEvent, secondsSince } from "../log.ts";
 import { MODEL_TIMEOUTS, type ModelTimeouts, withTimeout } from "./timeouts.ts";
 import { type AnswerModel, type ModelAnswer, ModelError, type PromptSource, type QueryRewrite } from "./types.ts";
 
@@ -39,8 +40,8 @@ export type ThinkingLevel = "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
 export class GeminiModel implements AnswerModel {
   readonly mode = "llm" as const;
   private client: GeminiClient;
-  /** Set once the model rejects a thinking level, so we stop sending one. */
-  private thinkingUnsupported = false;
+  /** Thinking levels this model rejected; not sent again. */
+  private rejectedLevels = new Set<ThinkingLevel>();
 
   constructor(
     apiKey: string,
@@ -81,7 +82,11 @@ export class GeminiModel implements AnswerModel {
   ): Promise<z.infer<T>> {
     const started = Date.now();
     const phase = schema === (RewriteSchema as z.ZodType) ? "rewrite" : "answer";
-    const call = (withThinking: boolean) =>
+    // The rewrite only returns a few search terms: it needs no deliberation.
+    // Each phase tries its preferred levels, then no setting at all.
+    const preferred: ThinkingLevel[] = !this.thinkingLevel ? [] : phase === "rewrite" ? ["MINIMAL", "LOW"] : [this.thinkingLevel];
+    const levels: (ThinkingLevel | null)[] = [...preferred.filter((l) => !this.rejectedLevels.has(l)), null];
+    const call = (level: ThinkingLevel | null) =>
       withTimeout(timeoutMs - (Date.now() - started), (abortSignal) =>
         this.client.models.generateContent({
           model,
@@ -92,30 +97,43 @@ export class GeminiModel implements AnswerModel {
             responseJsonSchema,
             maxOutputTokens,
             abortSignal,
-            ...(withThinking && this.thinkingLevel ? { thinkingConfig: { thinkingLevel: this.thinkingLevel } } : {}),
+            ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}),
           },
         }),
       );
-    let res;
+    let res: Awaited<ReturnType<GeminiClient["models"]["generateContent"]>> | undefined;
+    let used: ThinkingLevel | null = null;
     try {
-      try {
-        res = await call(!this.thinkingUnsupported);
-      } catch (err) {
-        // Not every model accepts a thinking level; retry once without and remember.
-        if (!this.thinkingUnsupported && this.thinkingLevel && err instanceof ApiError && err.status === 400 && /thinking/i.test(err.message)) {
-          this.thinkingUnsupported = true;
-          console.warn(`[llm] ${model} rejected thinkingLevel ${this.thinkingLevel}; continuing without it`);
-          res = await call(false);
-        } else {
+      for (const level of levels) {
+        try {
+          res = await call(level);
+          used = level;
+          break;
+        } catch (err) {
+          // Not every model accepts every thinking level: drop that one and try the next.
+          if (level && err instanceof ApiError && err.status === 400 && /thinking/i.test(err.message)) {
+            this.rejectedLevels.add(level);
+            logEvent("llm-warning", { provider: "gemini", model, phase, issue: "thinking-level-rejected", level });
+            continue;
+          }
           throw err;
         }
       }
     } catch (err) {
       const e = toModelError(err);
-      logCall(phase, model, started, `failed (${e.status})`);
+      logEvent("llm", { provider: "gemini", model, phase, time: secondsSince(started), outcome: e.status === 504 ? "timeout" : `error-${e.status}`, reason: errorKind(err) });
       throw e;
     }
-    logCall(phase, model, started, res.candidates?.[0]?.finishReason ?? "no finish reason");
+    if (!res) throw new ModelError("The answer service returned an error. Please try again.");
+    logEvent("llm", {
+      provider: "gemini",
+      model,
+      phase,
+      time: secondsSince(started),
+      outcome: "ok",
+      finish: res.candidates?.[0]?.finishReason,
+      thinking: used ? used.toLowerCase() : "default",
+    });
     if (res.promptFeedback?.blockReason) {
       throw new ModelError("The model declined to answer this question.", 422);
     }
@@ -135,9 +153,11 @@ export class GeminiModel implements AnswerModel {
   }
 }
 
-// Timing only: never the question, document text or key (CLAUDE.md rule 7).
-function logCall(phase: string, model: string, started: number, outcome: string) {
-  console.log(`[llm] gemini ${phase} ${model}: ${((Date.now() - started) / 1000).toFixed(1)}s, ${outcome}`);
+/** A short, content-free label for a failure: HTTP status class or error type, never the message. */
+function errorKind(err: unknown): string {
+  if (err instanceof ApiError) return `http-${err.status}`;
+  if (err instanceof ModelError) return err.status === 504 ? "time-limit" : `model-${err.status}`;
+  return err instanceof Error ? err.name : "unknown";
 }
 
 function toModelError(err: unknown): ModelError {
@@ -156,6 +176,6 @@ function toModelError(err: unknown): ModelError {
   if (err instanceof TypeError) {
     return new ModelError("Couldn't reach the answer service. Check the server's network connection and try again.", 503);
   }
-  console.error("[llm] unexpected error", err instanceof Error ? err.message : err);
+  logEvent("llm-error", { provider: "gemini", kind: errorKind(err) });
   return new ModelError("Something went wrong while writing the answer. Please try again.", 502);
 }

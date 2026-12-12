@@ -1,3 +1,4 @@
+import { logEvent } from "./log.ts";
 import cookieParser from "cookie-parser";
 import express from "express";
 import helmet from "helmet";
@@ -29,6 +30,19 @@ export function createApp({ db, config, queue, model, rateLimit = true }: AppDep
   app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } } }));
   app.use(express.json({ limit: "64kb" }));
   app.use(cookieParser());
+
+  // Request log (src/log.ts): every change, plus any read that failed or was slow.
+  // Routine polling of the document list stays out of the way. Path only: no query, no body.
+  app.use((req, res, next) => {
+    const started = Date.now();
+    res.on("finish", () => {
+      const ms = Date.now() - started;
+      if (req.method === "GET" && res.statusCode < 400 && ms < 1000) return;
+      // originalUrl: req.path is rewritten inside routers. Query strings dropped.
+      logEvent("http", { method: req.method, path: req.originalUrl.split("?")[0], status: res.statusCode, time: `${(ms / 1000).toFixed(2)}s` });
+    });
+    next();
+  });
 
   // CSRF defence in depth (cookies are already SameSite=Lax): reject
   // state-changing requests whose Origin is a different site.

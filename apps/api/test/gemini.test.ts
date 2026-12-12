@@ -188,4 +188,19 @@ describe("Gemini thinking level", () => {
     await expect(new GeminiModel("k", "m", "m", client).answer("q", [])).rejects.toMatchObject({ status: 502 });
     expect(calls).toHaveLength(1);
   });
+
+  it("asks for minimal thinking when rewriting, falling back to low if minimal is rejected", async () => {
+    const { ApiError } = await import("@google/genai");
+    const { client, calls } = fakeClient((p) => {
+      const level = (p.config.thinkingConfig as { thinkingLevel?: string } | undefined)?.thinkingLevel;
+      if (level === "MINIMAL") throw new ApiError({ status: 400, message: "thinking_level MINIMAL is not supported" });
+      return p.model === "query-model" ? json({ query: "q", keywords: [] }) : answer;
+    });
+    const model = new GeminiModel("k", "answer-model", "query-model", client);
+    await model.rewriteQuery("q", []);
+    await model.rewriteQuery("q", []);
+    await model.answer("q", []);
+    const levels = calls.map((c) => (c.config.thinkingConfig as { thinkingLevel?: string } | undefined)?.thinkingLevel ?? "none");
+    expect(levels).toEqual(["MINIMAL", "LOW", "LOW", "LOW"]);
+  });
 });

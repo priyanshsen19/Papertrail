@@ -15,14 +15,44 @@ import type { AskRequest, AskResponse, Citation } from "@papertrail/shared";
 import { answerCache } from "./answerCache.ts";
 import type { DB } from "./db.ts";
 import { HttpError } from "./http.ts";
-import type { AnswerModel, ModelAnswer, PromptSource } from "./llm/types.ts";
+import { type AnswerModel, ModelError, type ModelAnswer, type PromptSource } from "./llm/types.ts";
+import { secondsSince } from "./log.ts";
 import { type RetrievedChunk, buildFtsQuery, countSearchable, retrieveContext, searchableVersionIds } from "./retrieval.ts";
 import { normalizeForMatch } from "./textutil.ts";
 
 /** Shortest quote accepted as evidence (normalised characters). */
 export const MIN_QUOTE_CHARS = 12;
 
-export async function answerQuestion(db: DB, model: AnswerModel, userId: string, req: AskRequest): Promise<AskResponse> {
+/**
+ * What happened while answering, for the request log line (routes/chat.ts).
+ * Counts, durations and outcomes only: never question or document text.
+ */
+export interface AskTrace {
+  documents?: number;
+  cache?: "hit" | "miss" | "skipped";
+  rewrite?: string;
+  retrieve?: string;
+  candidates?: number;
+  passages?: number;
+  chars?: number;
+  expanded?: number;
+  answer?: string;
+  citations?: number;
+  dropped?: number;
+}
+
+function outcome(err: unknown): string {
+  if (err instanceof ModelError) return err.status === 504 ? "timeout" : `error-${err.status}`;
+  return "error";
+}
+
+export async function answerQuestion(
+  db: DB,
+  model: AnswerModel,
+  userId: string,
+  req: AskRequest,
+  trace: AskTrace = {},
+): Promise<AskResponse> {
   const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false };
 
   // Scope check: every requested document must belong to the caller.
@@ -38,6 +68,7 @@ export async function answerQuestion(db: DB, model: AnswerModel, userId: string,
   }
 
   const { ready, processing } = countSearchable(db, userId, documentIds);
+  trace.documents = ready;
   if (ready === 0) {
     return {
       ...base,
@@ -59,9 +90,19 @@ export async function answerQuestion(db: DB, model: AnswerModel, userId: string,
     mode: model.mode,
   });
   const hit = answerCache.get(cacheKey);
-  if (hit) return { ...hit, cached: true };
-  const response = await retrieveAndAnswer(db, model, userId, req, documentIds, ready);
-  answerCache.set(cacheKey, userId, response);
+  if (hit) {
+    trace.cache = "hit";
+    return { ...hit, cached: true };
+  }
+  const { response, rewriteOk } = await retrieveAndAnswer(db, model, userId, req, documentIds, ready, trace);
+  // An answer produced without the rewrite step (it failed or timed out) is a
+  // degraded one: don't let it stand in for a proper answer for the next hour.
+  if (rewriteOk) {
+    answerCache.set(cacheKey, userId, response);
+    trace.cache = "miss";
+  } else {
+    trace.cache = "skipped";
+  }
   return response;
 }
 
@@ -72,28 +113,44 @@ async function retrieveAndAnswer(
   req: AskRequest,
   documentIds: string[] | undefined,
   ready: number,
-): Promise<AskResponse> {
+  trace: AskTrace,
+): Promise<{ response: AskResponse; rewriteOk: boolean }> {
   const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false };
 
   // Optional: let the model turn follow-ups into standalone searches and add synonyms.
   let keywords: string[] = [];
   let standalone = req.question;
+  let rewriteOk = false;
+  let started = Date.now();
   try {
     const rewrite = await model.rewriteQuery(req.question, req.previousQuestions ?? []);
     keywords = [rewrite.query, ...rewrite.keywords];
     standalone = rewrite.query || req.question;
-  } catch {
-    // Fall back to the raw question; retrieval still works.
+    rewriteOk = true;
+    trace.rewrite = `ok/${secondsSince(started)}`;
+  } catch (err) {
+    // Fall back to the raw question; retrieval still works, less well.
+    trace.rewrite = `${outcome(err)}/${secondsSince(started)}`;
   }
 
+  started = Date.now();
   const ftsQuery = buildFtsQuery(req.question, keywords);
-  const chunks = ftsQuery ? retrieveContext(db, userId, ftsQuery, { documentIds }) : [];
+  const stats = { candidates: 0, expanded: 0 };
+  const chunks = ftsQuery ? retrieveContext(db, userId, ftsQuery, { documentIds, stats }) : [];
+  trace.retrieve = secondsSince(started);
+  trace.candidates = stats.candidates;
+  trace.expanded = stats.expanded;
+  trace.passages = chunks.length;
+  trace.chars = chunks.reduce((n, c) => n + c.text.length, 0);
   if (chunks.length === 0) {
     return {
-      ...base,
-      status: "insufficient_evidence",
-      answer: "I couldn't find anything in your documents that matches this question, so I can't answer it.",
-      searchedDocuments: ready,
+      rewriteOk,
+      response: {
+        ...base,
+        status: "insufficient_evidence",
+        answer: "I couldn't find anything in your documents that matches this question, so I can't answer it.",
+        searchedDocuments: ready,
+      },
     };
   }
 
@@ -104,8 +161,19 @@ async function retrieveAndAnswer(
     section: c.section,
     text: c.text,
   }));
-  const raw = await model.answer(standalone === req.question ? req.question : `${req.question}\n(Interpreted as: ${standalone})`, sources);
-  return { ...verifyAnswer(raw, chunks), mode: model.mode, searchedDocuments: ready, cached: false };
+  started = Date.now();
+  let raw: ModelAnswer;
+  try {
+    raw = await model.answer(standalone === req.question ? req.question : `${req.question}\n(Interpreted as: ${standalone})`, sources);
+  } catch (err) {
+    trace.answer = `${outcome(err)}/${secondsSince(started)}`;
+    throw err;
+  }
+  trace.answer = `ok/${secondsSince(started)}`;
+  const verified = verifyAnswer(raw, chunks);
+  trace.citations = verified.citations.length;
+  trace.dropped = Math.max(0, raw.citations.length - verified.citations.length);
+  return { rewriteOk, response: { ...verified, mode: model.mode, searchedDocuments: ready, cached: false } };
 }
 
 /** Does `quote` occur in `passage`? Fragments joined by "…" / "..." must each occur, in order. */

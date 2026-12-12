@@ -54,6 +54,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
   // Never echo internal errors (they can contain paths or document text).
-  console.error("[api] unhandled error:", err instanceof Error ? err.stack : err);
+  // The stack helps debugging and holds code paths, not user content.
+  console.error("unhandled-error", err instanceof Error ? err.stack : err);
   res.status(500).json({ error: { code: "internal", message: "Something went wrong on our side. Please try again." } });
 }

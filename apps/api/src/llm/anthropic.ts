@@ -7,6 +7,7 @@ import {
   buildRewriteUserMessage,
 } from "./prompt.ts";
 import { AnswerSchema, RewriteSchema } from "./schemas.ts";
+import { logEvent } from "../log.ts";
 import { MODEL_TIMEOUTS, withTimeout } from "./timeouts.ts";
 import { type AnswerModel, type ModelAnswer, ModelError, type PromptSource, type QueryRewrite } from "./types.ts";
 
@@ -89,6 +90,6 @@ function toModelError(err: unknown): ModelError {
   if (err instanceof Anthropic.APIError) {
     return new ModelError("The answer service returned an error. Please try again.", 502);
   }
-  console.error("[llm] unexpected error", err instanceof Error ? err.message : err);
+  logEvent("llm-error", { provider: "anthropic", kind: err instanceof Error ? err.name : "unknown" });
   return new ModelError("Something went wrong while writing the answer. Please try again.", 502);
 }

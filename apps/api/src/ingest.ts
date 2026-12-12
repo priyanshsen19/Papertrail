@@ -11,6 +11,7 @@
  * chunks. Older versions were already unsearchable from the moment the new
  * upload was accepted (see retrieval.ts); this step removes them physically.
  */
+import { logEvent, secondsSince } from "./log.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { chunkExtraction } from "./chunking.ts";
@@ -64,7 +65,7 @@ export class IngestQueue {
         try {
           await this.process(id);
         } catch (err) {
-          console.error("[ingest] unexpected failure for version", id, err instanceof Error ? err.message : err);
+          logEvent("ingest", { version: id.slice(0, 8), status: "failed", reason: "unexpected", error: err instanceof Error ? err.name : "unknown" });
           this.fail(id, "Processing failed unexpectedly. Please try uploading the file again.");
         }
       }
@@ -75,6 +76,7 @@ export class IngestQueue {
   }
 
   private async process(versionId: string): Promise<void> {
+    const started = Date.now();
     const version = this.db
       .prepare<[string], VersionRow>(
         "SELECT id, document_id, user_id, original_filename, storage_path, status FROM document_versions WHERE id = ?",
@@ -93,6 +95,7 @@ export class IngestQueue {
     } catch (err) {
       if (err instanceof ExtractionError) {
         this.fail(versionId, err.message);
+        logEvent("ingest", { doc: version.document_id.slice(0, 8), version: versionId.slice(0, 8), status: "failed", reason: "extraction", time: secondsSince(started) });
         return;
       }
       throw err;
@@ -163,6 +166,15 @@ export class IngestQueue {
     });
 
     const published = publish();
+    logEvent("ingest", {
+      doc: version.document_id.slice(0, 8),
+      version: versionId.slice(0, 8),
+      status: published ? "ready" : "discarded",
+      pages: extraction.pageCount,
+      passages: chunks.length,
+      warnings: extraction.warnings.length,
+      time: secondsSince(started),
+    });
     if (!published) return;
     await removeFiles(this.dataDir, filesToDelete);
     if (filesToDelete.length) checkpoint(this.db);

@@ -12,8 +12,10 @@ class CountingModel implements AnswerModel {
   readonly mode = "llm" as const;
   answers = 0;
   failNext = false;
+  failRewrites = false;
   private inner = new ExtractiveModel();
   rewriteQuery(question: string) {
+    if (this.failRewrites) return Promise.reject(new ModelError("The answer service took too long to respond.", 504));
     return Promise.resolve({ query: question, keywords: [] });
   }
   answer(question: string, sources: PromptSource[]): Promise<ModelAnswer> {
@@ -89,5 +91,19 @@ describe("answer cache", () => {
     expect(retried.status).toBe(200);
     expect(retried.body.cached).toBe(false);
     expect(model.answers).toBe(calls + 1);
+  });
+
+  it("doesn't cache an answer produced without the rewrite step", async () => {
+    model.failRewrites = true;
+    try {
+      const calls = model.answers;
+      const first = await ask(alice.agent, "How far ahead must flights be booked?");
+      const second = await ask(alice.agent, "How far ahead must flights be booked?");
+      expect(first.status).toBe(200);
+      expect(second.body.cached).toBe(false);
+      expect(model.answers).toBe(calls + 2);
+    } finally {
+      model.failRewrites = false;
+    }
   });
 });

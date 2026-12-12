@@ -1,3 +1,4 @@
+import { logEvent } from "./log.ts";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { openDatabase } from "./db.ts";
@@ -12,12 +13,11 @@ const { model, label } = selectModel(config);
 queue.resume();
 const app = createApp({ db, config, queue, model });
 const server = app.listen(config.port, "127.0.0.1", () => {
-  console.log(`[api] listening on http://127.0.0.1:${config.port}`);
-  console.log(
-    model.mode === "llm"
-      ? `[api] answers: ${label}, verified against retrieved passages`
-      : "[api] answers: EXTRACTIVE mode (no GEMINI_API_KEY or ANTHROPIC_API_KEY set) — verbatim passages only",
-  );
+  logEvent("ready", { url: `http://127.0.0.1:${config.port}`, data: config.dataDir });
+  logEvent("answers", {
+    by: model.mode === "llm" ? label : "extractive (no GEMINI_API_KEY or ANTHROPIC_API_KEY set): verbatim passages only",
+    verified: true,
+  });
 });
 
 function shutdown() {

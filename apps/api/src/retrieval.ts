@@ -182,9 +182,10 @@ export function retrieveContext(
   db: DB,
   userId: string,
   ftsQuery: string,
-  opts: { documentIds?: string[] } = {},
+  opts: { documentIds?: string[]; stats?: { candidates: number; expanded: number } } = {},
 ): RetrievedChunk[] {
   const candidates = searchChunks(db, userId, ftsQuery, { documentIds: opts.documentIds, limit: CONTEXT.candidates });
+  if (opts.stats) opts.stats.candidates = candidates.length;
   if (!candidates.length) return [];
   const scores = new Map(candidates.map((c) => [c.id, c.score]));
 
@@ -215,6 +216,7 @@ export function retrieveContext(
     if (added > 1) expansions++;
   }
   for (const c of candidates.slice(0, CONTEXT.topPassages)) add(c);
+  if (opts.stats) opts.stats.expanded = expansions;
   return out;
 }
 

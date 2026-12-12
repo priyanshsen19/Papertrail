@@ -40,12 +40,22 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 66 API tests (offline, no key needed) |
+| `npm test` | 71 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
 
 Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `GEMINI_THINKING_LEVEL` (`minimal` | `low` | `medium` | `high` | `off`; default `low`, because Gemini 3 thinks at length by default, which is slow), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `WEB_HOST`, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
+
+### Reading the logs
+
+The API logs one line per event as `event key=value …`: only ids, counts, durations and outcomes, never question text, document text, titles, filenames or emails (a test checks real requests for leaks). The useful one is `ask`, one per question:
+
+```
+ask id=sm3e5k user=4617b8f2 http=200 status=answered total=14.2s documents=14 rewrite=ok/1.8s retrieve=0.0s candidates=30 expanded=2 passages=14 chars=12216 answer=ok/12.3s citations=6 dropped=0 cache=miss
+```
+
+`rewrite=timeout/12.0s` means search ran on the raw question (weaker matches, and the answer isn't cached); `expanded` is how many whole sections reached the model; `dropped` counts citations that failed verification; `cache=hit` means no model call. `llm` lines show each Gemini call's time, finish reason and thinking level; `ingest` lines show pages and passages per processed document; `http` lines show every change and any slow or failed request.
 
 ### Deploying
 
@@ -183,7 +193,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 66 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 71 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -194,6 +204,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
+- **Logs:** each question's line carries every step's timing and counts, and nothing a user typed or uploaded ever appears in the logs.
 - **Context and cache:** a whole matching section reaches the model in order, without other users' or replaced versions' passages; repeat questions skip the model, a replaced document forces a fresh answer, another user never gets a cached answer, failures aren't cached, and deleting a document empties the user's cache.
 - **Behind a hosting proxy:** with `TRUST_PROXY`, each visitor gets their own sign-in rate limit, and forged `X-Forwarded-For` entries can't dodge it.
 

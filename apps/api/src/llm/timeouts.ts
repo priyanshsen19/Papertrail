@@ -6,7 +6,7 @@
  * proxy gives up first, the user gets a bare connection error instead of a
  * message they can act on. SDK retries (e.g. on rate limits) can silently run
  * for minutes, so each call gets one budget that covers its retries too:
- * 10 s + 50 s stays well under both (a first 15 s + 70 s budget still lost
+ * 12 s + 48 s stays well under both (a first 15 s + 70 s budget still lost
  * to a proxy through a tunnel). A rewrite that runs out falls back to the raw
  * question (see answer.ts); an answer that runs out becomes a 504 with a message.
  */
@@ -17,7 +17,7 @@ export interface ModelTimeouts {
   answerMs: number;
 }
 
-export const MODEL_TIMEOUTS: ModelTimeouts = { rewriteMs: 10_000, answerMs: 50_000 };
+export const MODEL_TIMEOUTS: ModelTimeouts = { rewriteMs: 12_000, answerMs: 48_000 };
 
 export const TIMEOUT_MESSAGE =
   "The answer service took too long to respond. Please try again, or ask a narrower question.";
