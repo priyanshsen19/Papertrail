@@ -10,13 +10,10 @@
 #
 # Storage: the free tier has no persistent disk, so accounts and documents live
 # in the container and are lost whenever the Space restarts, rebuilds or sleeps.
-FROM node:22-bookworm-slim
 
-# git to fetch the code; build tools only in case better-sqlite3 has no
-# prebuilt binary for this platform.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends git ca-certificates python3 make g++ \
-  && rm -rf /var/lib/apt/lists/*
+# The full (not -slim) image already has git, and the build tools better-sqlite3
+# needs if no prebuilt binary matches, so the build installs no system packages.
+FROM node:22-bookworm
 
 # Spaces run the container as uid 1000, which is the image's `node` user.
 USER node

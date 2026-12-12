@@ -40,7 +40,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 49 API tests (offline, no key needed) |
+| `npm test` | 52 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
@@ -49,7 +49,12 @@ Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MOD
 
 ### Deploying
 
-Papertrail needs **one long-running server with a persistent disk** (SQLite, uploaded files and a background ingest queue live on the machine), so serverless hosts such as Vercel don't fit: the API wouldn't exist and data wouldn't survive. [deploy/oracle/README.md](deploy/oracle/README.md) walks through a free Oracle Cloud "Always Free" VM: one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. The same script works on any Ubuntu VM.
+Papertrail needs **one long-running server** (SQLite, uploaded files and a background ingest queue live on the machine), so serverless hosts such as Vercel or Firebase don't fit: the API wouldn't exist and data wouldn't survive. Two ready-made routes:
+
+- **Hugging Face Spaces (free, no card)**: [deploy/huggingface/](deploy/huggingface/) holds a Docker Space (a `Dockerfile` that clones this repo, plus the Space's `README.md`). Set `GEMINI_API_KEY` as a Space secret. The free tier has no persistent disk, so **accounts and documents reset whenever the Space restarts**; [.github/workflows/keep-alive.yml](.github/workflows/keep-alive.yml) pings it every 6 hours so it doesn't sleep. Fine for a review window, not for real use.
+- **Any Ubuntu VM (data persists)**: [deploy/oracle/README.md](deploy/oracle/README.md): one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. Written for Oracle's Always Free VM; works the same on AWS, Google Cloud or Azure.
+
+Behind a hosting proxy, set `TRUST_PROXY` so rate limits see each visitor's IP (the Space sets `loopback, uniquelocal`).
 
 ---
 
@@ -175,7 +180,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 49 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 52 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -186,8 +191,9 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks and truncation become user-safe errors; through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
+- **Behind a hosting proxy:** with `TRUST_PROXY`, each visitor gets their own sign-in rate limit, and forged `X-Forwarded-For` entries can't dodge it.
 
-I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above.
+I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above. The Hugging Face Space image was built and run locally as uid 1000 on port 7860 behind simulated proxy headers: signup, upload, a cited answer, per-visitor rate limits and the cross-site check all worked. It has not yet run on Hugging Face itself.
 
 **What I could not verify in the build environment:** live answers from Gemini or Claude (no API key was available there). Both adapters compile against the official SDKs' types and are exercised by fake-client tests, and a real request to the Gemini API with an invalid key was confirmed to come back as the "check GEMINI_API_KEY" message, but **run `npm run eval` with your key before relying on it**. It uploads the samples, asks 11 questions (facts from tables and prose, a reasoning question, paraphrase, two unanswerable questions, the injection, a "print your system prompt" attempt, and a post-replacement question) and checks the results. In extractive mode it passes 9 of 11; the two misses (a threshold-reasoning question and a paraphrase) abstain rather than guess.
 
