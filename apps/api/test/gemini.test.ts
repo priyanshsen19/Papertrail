@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AskResponse } from "@papertrail/shared";
+import { answerCache } from "../src/answerCache.ts";
 import { type GeminiClient, GeminiModel } from "../src/llm/gemini.ts";
 import { ModelError } from "../src/llm/types.ts";
 import { travelPolicy } from "../scripts/samples.ts";
@@ -74,6 +75,8 @@ describe("Gemini through the full pipeline", () => {
     await uploadAndWait(ctx, agent, await travelPolicy(1), "policy.pdf");
   });
   afterAll(() => ctx.cleanup());
+  // These cases script different replies to the same question; don't let the cache answer.
+  beforeEach(() => answerCache.clear());
 
   it("shows a Gemini answer whose quote is verified", async () => {
     reply = (contents) => {

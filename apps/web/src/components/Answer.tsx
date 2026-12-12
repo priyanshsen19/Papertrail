@@ -217,6 +217,7 @@ export function AnswerView({ response, docsById }: { response: AskResponse; docs
       )}
       <p className="mt-3 text-xs text-stone-400">
         Searched {response.searchedDocuments} ready document{response.searchedDocuments === 1 ? "" : "s"}.
+        {response.cached && " Reused a recent answer to the same question; your documents haven't changed since."}
       </p>
     </div>
   );

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { AskResponse } from "@papertrail/shared";
+import { answerCache } from "../src/answerCache.ts";
 import { scannedLetter, travelPolicy } from "../scripts/samples.ts";
 import { makeTestApp, signUp, upload, uploadAndWait } from "./helpers.ts";
 
@@ -83,6 +84,10 @@ describe("deleting a document", () => {
     const doc = await uploadAndWait(ctx, agent, await travelPolicy(1), "policy.pdf");
     const versionIds = (ctx.db.prepare("SELECT id FROM document_versions WHERE document_id = ?").all(doc.id) as { id: string }[]).map((r) => r.id);
     expect(count("SELECT COUNT(*) n FROM chunks WHERE document_id = ?", doc.id)).toBeGreaterThan(0);
+    // An answer quoting the document is now cached (derived data).
+    const cachedBefore = (await agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" })).body as AskResponse;
+    expect(cachedBefore.answer).toContain("$280");
+    expect(answerCache.countFor(userId)).toBeGreaterThan(0);
 
     await agent.delete(`/api/documents/${doc.id}`).expect(204);
 
@@ -94,9 +99,12 @@ describe("deleting a document", () => {
     for (const v of versionIds) expect(count("SELECT COUNT(*) n FROM chunks_fts WHERE version_id = ?", v)).toBe(0);
     expect(count("SELECT COUNT(*) n FROM chunks_fts WHERE chunks_fts MATCH ? AND user_id = ?", '"northwind"', userId)).toBe(0);
     expect(fs.readdirSync(path.join(ctx.dataDir, "uploads", userId))).toHaveLength(0);
+    expect(answerCache.countFor(userId)).toBe(0);
 
     const ask = (await agent.post("/api/chat/ask").send({ question: "What is the hotel cap in London?" })).body as AskResponse;
     expect(ask.status).toBe("insufficient_evidence");
+    expect(ask.cached).toBe(false);
+    expect(JSON.stringify(ask)).not.toContain("$280");
   });
 
   it("deleting while processing discards the in-flight result", async () => {

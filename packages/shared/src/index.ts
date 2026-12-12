@@ -107,6 +107,8 @@ export interface AskResponse {
   mode: "llm" | "extractive";
   /** How many ready documents were searched. */
   searchedDocuments: number;
+  /** Served from the answer cache: same question, same document versions, asked recently. */
+  cached: boolean;
 }
 
 // ---------------------------------------------------------------- misc

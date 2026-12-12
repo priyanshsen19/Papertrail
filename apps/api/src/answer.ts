@@ -12,19 +12,18 @@
  * into an abstention. A wrong answer is worse than no answer.
  */
 import type { AskRequest, AskResponse, Citation } from "@papertrail/shared";
+import { answerCache } from "./answerCache.ts";
 import type { DB } from "./db.ts";
 import { HttpError } from "./http.ts";
 import type { AnswerModel, ModelAnswer, PromptSource } from "./llm/types.ts";
-import { type RetrievedChunk, buildFtsQuery, countSearchable, searchChunks } from "./retrieval.ts";
+import { type RetrievedChunk, buildFtsQuery, countSearchable, retrieveContext, searchableVersionIds } from "./retrieval.ts";
 import { normalizeForMatch } from "./textutil.ts";
 
-/** Passages handed to the model per question. */
-export const CONTEXT_CHUNKS = 8;
 /** Shortest quote accepted as evidence (normalised characters). */
 export const MIN_QUOTE_CHARS = 12;
 
 export async function answerQuestion(db: DB, model: AnswerModel, userId: string, req: AskRequest): Promise<AskResponse> {
-  const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode };
+  const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false };
 
   // Scope check: every requested document must belong to the caller.
   let documentIds: string[] | undefined;
@@ -50,6 +49,32 @@ export async function answerQuestion(db: DB, model: AnswerModel, userId: string,
     };
   }
 
+  // Same question, same document versions, asked recently: reuse the answer.
+  const cacheKey = answerCache.key({
+    userId,
+    question: req.question,
+    previousQuestions: req.previousQuestions ?? [],
+    documentIds,
+    versionIds: searchableVersionIds(db, userId, documentIds),
+    mode: model.mode,
+  });
+  const hit = answerCache.get(cacheKey);
+  if (hit) return { ...hit, cached: true };
+  const response = await retrieveAndAnswer(db, model, userId, req, documentIds, ready);
+  answerCache.set(cacheKey, userId, response);
+  return response;
+}
+
+async function retrieveAndAnswer(
+  db: DB,
+  model: AnswerModel,
+  userId: string,
+  req: AskRequest,
+  documentIds: string[] | undefined,
+  ready: number,
+): Promise<AskResponse> {
+  const base = { citations: [] as Citation[], notes: [] as string[], mode: model.mode, cached: false };
+
   // Optional: let the model turn follow-ups into standalone searches and add synonyms.
   let keywords: string[] = [];
   let standalone = req.question;
@@ -62,7 +87,7 @@ export async function answerQuestion(db: DB, model: AnswerModel, userId: string,
   }
 
   const ftsQuery = buildFtsQuery(req.question, keywords);
-  const chunks = ftsQuery ? searchChunks(db, userId, ftsQuery, { documentIds, limit: CONTEXT_CHUNKS }) : [];
+  const chunks = ftsQuery ? retrieveContext(db, userId, ftsQuery, { documentIds }) : [];
   if (chunks.length === 0) {
     return {
       ...base,
@@ -80,7 +105,7 @@ export async function answerQuestion(db: DB, model: AnswerModel, userId: string,
     text: c.text,
   }));
   const raw = await model.answer(standalone === req.question ? req.question : `${req.question}\n(Interpreted as: ${standalone})`, sources);
-  return { ...verifyAnswer(raw, chunks), mode: model.mode, searchedDocuments: ready };
+  return { ...verifyAnswer(raw, chunks), mode: model.mode, searchedDocuments: ready, cached: false };
 }
 
 /** Does `quote` occur in `passage`? Fragments joined by "…" / "..." must each occur, in order. */
@@ -102,7 +127,7 @@ export function quoteOccursIn(quote: string, passage: string): boolean {
   return true;
 }
 
-export function verifyAnswer(raw: ModelAnswer, chunks: RetrievedChunk[]): Omit<AskResponse, "mode" | "searchedDocuments"> {
+export function verifyAnswer(raw: ModelAnswer, chunks: RetrievedChunk[]): Omit<AskResponse, "mode" | "searchedDocuments" | "cached"> {
   const byLabel = new Map(chunks.map((c, i) => [`S${i + 1}`, c]));
   const citations = new Map<string, Citation>();
   let rejected = 0;

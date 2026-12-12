@@ -10,6 +10,8 @@ import { makeTestApp, signUp, uploadAndWait } from "./helpers.ts";
 
 const chunk = (text: string, i = 1): RetrievedChunk => ({
   id: i,
+  versionId: "v1",
+  ordinal: i,
   documentId: "doc",
   documentTitle: "Contract",
   version: 1,

@@ -1,3 +1,4 @@
+import { answerCache } from "./answerCache.ts";
 import fs from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -116,6 +117,8 @@ export function deleteVersionData(db: DB, userId: string, versionId: string): vo
   db.prepare("DELETE FROM chunks_fts WHERE version_id = ? AND user_id = ?").run(versionId, userId);
   db.prepare("DELETE FROM chunks WHERE version_id = ? AND user_id = ?").run(versionId, userId);
   db.prepare("DELETE FROM document_versions WHERE id = ? AND user_id = ?").run(versionId, userId);
+  // Cached answers quote document text: they go with the data they came from.
+  answerCache.purgeUser(userId);
 }
 
 /**
