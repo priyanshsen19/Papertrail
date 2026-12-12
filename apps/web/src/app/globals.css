@@ -2,16 +2,56 @@
 
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Editorial serif for headlines; system fonts only, nothing is downloaded. */
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --color-ink: #1c1917;
   --color-paper: #faf8f5;
   --color-accent: #2f5d50;
+  --color-accent-deep: #1d3b33;
   --color-accent-soft: #e3eee9;
+  /* Highlighter yellow: the colour of a verified quote, used as the brand mark. */
+  --color-marker: #fde68a;
+  --color-marker-deep: #f5c842;
 }
 
 html,
 body {
   background: var(--color-paper);
   color: var(--color-ink);
+}
+
+/* A highlighter stroke behind text: the brand's signature (verified quotes). */
+.marker {
+  background: linear-gradient(104deg, transparent 0.05em, var(--color-marker) 0.12em, var(--color-marker) calc(100% - 0.08em), transparent 100%);
+  background-size: 100% 0.62em;
+  background-position: 0 88%;
+  background-repeat: no-repeat;
+  padding: 0 0.08em;
+  margin: 0 -0.08em;
+}
+
+/* The dotted trail that links an answer to its sources. */
+.trail {
+  background-image: radial-gradient(circle, color-mix(in oklab, var(--color-accent) 45%, transparent) 1.2px, transparent 1.6px);
+  background-size: 8px 8px;
+  background-repeat: repeat-y;
+  background-position: center top;
+}
+
+/* Faint ruled-paper texture for brand surfaces. */
+.paper-lines {
+  background-image: repeating-linear-gradient(to bottom, transparent 0 31px, color-mix(in oklab, var(--color-accent) 7%, transparent) 31px 32px);
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.rise {
+  animation: rise 0.35s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise { animation: none; }
 }
 
 /* Visible keyboard focus everywhere. */

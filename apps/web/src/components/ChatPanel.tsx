@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AskRequest, AskResponse, DocumentSummary } from "@papertrail/shared";
 import { ApiRequestError, api } from "@/lib/api";
 import { AnswerView } from "./Answer";
+import { LogoMark } from "./Logo";
 
 interface Turn {
   id: number;
@@ -74,20 +75,29 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
   }
 
   return (
-    <section aria-labelledby="chat-heading" className="flex min-h-0 flex-1 flex-col rounded-xl border border-stone-200 bg-white">
+    <section
+      aria-labelledby="chat-heading"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_12px_40px_-24px_rgb(29_59_51/0.3)]"
+    >
       <h2 id="chat-heading" className="sr-only">
         Ask your documents
       </h2>
-      <div ref={listRef} data-scroll-container className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6" aria-live="polite">
+      <div ref={listRef} data-scroll-container className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-6 sm:px-8" aria-live="polite">
         {turns.length === 0 ? (
-          <div className="mx-auto max-w-lg py-10 text-center">
-            <p className="text-lg font-semibold">Ask a question about your documents</p>
-            <p className="mt-2 text-sm text-stone-600">
-              Answers use only what your documents say, cite the page they came from, and say so when the documents don’t
-              contain the answer.
+          <div className="rise mx-auto flex h-full max-w-xl flex-col items-center justify-center py-10 text-center">
+            <div className="relative">
+              <div aria-hidden="true" className="absolute inset-0 -z-10 scale-150 rounded-full bg-accent-soft blur-xl" />
+              <LogoMark className="h-14 w-14" />
+            </div>
+            <p className="mt-6 font-serif text-3xl font-semibold tracking-tight text-ink">
+              What would you like to <span className="marker">know</span>?
+            </p>
+            <p className="mt-3 text-sm leading-relaxed text-stone-600">
+              Answers come only from your documents, with the page each one came from. When your documents don’t say,
+              you’ll hear that instead of a guess.
             </p>
             {ready.length === 0 ? (
-              <p className="mt-6 rounded-lg bg-stone-100 p-3 text-sm text-stone-600">
+              <p className="mt-6 rounded-xl bg-stone-100 px-4 py-3 text-sm text-stone-600">
                 {processing.length
                   ? "Your documents are still processing. You can ask once one shows Ready."
                   : "Upload a document to get started."}
@@ -99,7 +109,7 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
                     key={e}
                     type="button"
                     onClick={() => setQuestion(e)}
-                    className="rounded-full border border-stone-300 px-3 py-1 text-xs text-stone-700 hover:border-accent hover:text-accent"
+                    className="rounded-full border border-stone-200 bg-white px-3.5 py-1.5 text-xs text-stone-700 shadow-xs transition-colors hover:border-accent hover:bg-accent-soft hover:text-accent"
                   >
                     {e}
                   </button>
@@ -108,24 +118,32 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
             )}
           </div>
         ) : (
-          <ol className="space-y-8">
+          <ol className="mx-auto max-w-3xl space-y-10">
             {turns.map((t) => (
-              <li key={t.id}>
+              <li key={t.id} className="rise">
                 <div className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-accent px-4 py-2 text-sm text-white">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-accent px-4 py-2.5 text-sm text-white shadow-sm">
                     <p className="whitespace-pre-wrap">{t.question}</p>
                     {t.scopeLabel && <p className="mt-1 text-xs opacity-80">in “{t.scopeLabel}”</p>}
                   </div>
                 </div>
-                <div className="mt-3">
+                <div className="mt-4">
                   {t.state === "loading" && (
-                    <p className="flex items-center gap-2 text-sm text-stone-500" role="status">
-                      <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-stone-300 border-t-accent" />
-                      Searching your documents and checking sources…
-                    </p>
+                    <div className="flex items-center gap-3 text-sm text-stone-500" role="status">
+                      <span aria-hidden="true" className="flex gap-1">
+                        {[0, 1, 2].map((i) => (
+                          <span
+                            key={i}
+                            className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent"
+                            style={{ animationDelay: `${i * 120}ms` }}
+                          />
+                        ))}
+                      </span>
+                      Following the trail through your documents and checking every source…
+                    </div>
                   )}
                   {t.state === "error" && (
-                    <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                    <div role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800 ring-1 ring-red-100">
                       <p>{t.error}</p>
                       <button type="button" onClick={() => ask(t.question)} className="mt-1 text-xs font-medium underline">
                         Try again
@@ -141,57 +159,66 @@ export function ChatPanel({ documents, docsById }: { documents: DocumentSummary[
       </div>
 
       <form
-        className="border-t border-stone-200 p-3 sm:p-4"
+        className="border-t border-stone-100 bg-stone-50/60 px-3 pb-3 pt-2.5 sm:px-6 sm:pb-5"
         onSubmit={(e) => {
           e.preventDefault();
           void ask(question);
         }}
       >
-        <div className="mb-2 flex items-center gap-2 text-xs">
-          <label htmlFor="scope" className="text-stone-500">
-            Search in
-          </label>
-          <select
-            id="scope"
-            value={scope}
-            onChange={(e) => setScope(e.target.value)}
-            className="max-w-[16rem] truncate rounded-md border border-stone-300 bg-white px-2 py-1"
-          >
-            <option value="all">All ready documents ({ready.length})</option>
-            {ready.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.title}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="flex items-end gap-2">
-          <label htmlFor="question" className="sr-only">
-            Your question
-          </label>
-          <textarea
-            id="question"
-            ref={inputRef}
-            rows={2}
-            maxLength={2000}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void ask(question);
-              }
-            }}
-            placeholder={ready.length ? "Ask a question… (Enter to send, Shift+Enter for a new line)" : "Upload a document first"}
-            className="min-h-[2.75rem] flex-1 resize-none rounded-lg border border-stone-300 px-3 py-2 text-sm"
-          />
-          <button
-            type="submit"
-            disabled={busy || question.trim().length < 3}
-            className="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
-          >
-            Ask
-          </button>
+        <div className="mx-auto max-w-3xl">
+          <div className="mb-2 flex items-center gap-2 text-xs">
+            <label htmlFor="scope" className="text-stone-500">
+              Searching
+            </label>
+            <select
+              id="scope"
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+              className="max-w-[18rem] truncate rounded-full border border-stone-200 bg-white px-3 py-1 font-medium text-stone-700"
+            >
+              <option value="all">All ready documents ({ready.length})</option>
+              {ready.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex items-end gap-2 rounded-2xl border border-stone-300 bg-white p-1.5 pl-4 shadow-xs transition-colors focus-within:border-accent">
+            <label htmlFor="question" className="sr-only">
+              Your question
+            </label>
+            <textarea
+              id="question"
+              ref={inputRef}
+              rows={2}
+              maxLength={2000}
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void ask(question);
+                }
+              }}
+              placeholder={ready.length ? "Ask anything about your documents…" : "Upload a document first"}
+              className="min-h-[2.75rem] flex-1 resize-none bg-transparent py-2 text-sm outline-none focus-visible:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={busy || question.trim().length < 3}
+              aria-label="Ask"
+              className="flex h-10 items-center gap-1.5 rounded-xl bg-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-accent-deep disabled:bg-stone-300"
+            >
+              Ask
+              <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true">
+                <path d="M4 10h11m0 0l-4.5-4.5M15 10l-4.5 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          </div>
+          <p className="mt-1.5 text-center text-[11px] text-stone-400">
+            Enter to send · Shift+Enter for a new line · Every quote is checked against your documents
+          </p>
         </div>
       </form>
     </section>

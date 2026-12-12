@@ -65,10 +65,12 @@ export function DocumentsPanel({
   return (
     <section aria-labelledby="docs-heading" className="flex min-h-0 flex-col">
       <div className="flex items-baseline justify-between">
-        <h2 id="docs-heading" className="text-sm font-semibold uppercase tracking-wide text-stone-500">
-          Your documents
+        <h2 id="docs-heading" className="font-serif text-xl font-semibold text-ink">
+          Your library
         </h2>
-        <span className="text-xs text-stone-500">{documents.length ? `${documents.length} total` : ""}</span>
+        <span className="rounded-full bg-stone-200/70 px-2 py-0.5 text-xs font-medium text-stone-600">
+          {documents.length ? `${documents.length} document${documents.length === 1 ? "" : "s"}` : "Empty"}
+        </span>
       </div>
 
       <div
@@ -82,8 +84,8 @@ export function DocumentsPanel({
           setDragging(false);
           onFiles(e.dataTransfer.files);
         }}
-        className={`mt-3 rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
-          dragging ? "border-accent bg-accent-soft" : "border-stone-300 bg-white"
+        className={`group mt-3 rounded-2xl border-2 border-dashed p-4 text-center transition-colors ${
+          dragging ? "border-accent bg-accent-soft" : "border-stone-300 bg-white/70 hover:border-accent/50"
         }`}
       >
         <input
@@ -101,19 +103,22 @@ export function DocumentsPanel({
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
+          className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-accent-deep"
         >
+          <svg viewBox="0 0 20 20" className="h-4 w-4" aria-hidden="true">
+            <path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5M4 13.5V15a1 1 0 001 1h10a1 1 0 001-1v-1.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
           Upload documents
         </button>
         <p className="mt-2 text-xs text-stone-500">
-          or drag files here · PDF, Markdown, text · up to {maxUploadMb} MB
+          or drop files here · PDF, Markdown, text · up to {maxUploadMb} MB
         </p>
       </div>
 
       {pending.length > 0 && (
         <ul className="mt-3 space-y-2" aria-label="Uploads in progress">
           {pending.map((u) => (
-            <li key={u.key} className="rounded-lg border border-stone-200 bg-white p-3 text-sm">
+            <li key={u.key} className="rise rounded-xl border border-stone-200 bg-white p-3 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate font-medium">{u.name}</span>
                 {u.error && (
@@ -154,8 +159,8 @@ export function DocumentsPanel({
         {!loaded ? (
           <p className="py-6 text-center text-sm text-stone-500">Loading documents…</p>
         ) : documents.length === 0 ? (
-          <div className="rounded-xl border border-stone-200 bg-white p-5 text-sm text-stone-600">
-            <p className="font-medium text-stone-800">No documents yet</p>
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 text-sm text-stone-600">
+            <p className="font-serif text-lg font-semibold text-ink">Start your library</p>
             <p className="mt-1">
               Upload a contract, policy, manual or report. When it shows <strong>Ready</strong>, ask questions about it
               on the right.
@@ -170,6 +175,18 @@ export function DocumentsPanel({
         )}
       </div>
     </section>
+  );
+}
+
+/** A small file-type tile: PDF, MD or TXT. */
+function FileIcon({ filename }: { filename: string }) {
+  const ext = (/\.(pdf|md|markdown|txt)$/i.exec(filename)?.[1] ?? "doc").toLowerCase();
+  const label = ext === "markdown" ? "MD" : ext.toUpperCase();
+  const tone = ext === "pdf" ? "bg-rose-50 text-rose-700 ring-rose-100" : "bg-sky-50 text-sky-700 ring-sky-100";
+  return (
+    <span aria-hidden="true" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold tracking-wide ring-1 ${tone}`}>
+      {label}
+    </span>
   );
 }
 
@@ -238,10 +255,14 @@ function DocumentCard({
   ].filter(Boolean);
 
   return (
-    <li className="rounded-xl border border-stone-200 bg-white p-4 shadow-xs" aria-busy={busy}>
+    <li
+      className="rise rounded-2xl border border-stone-200 bg-white p-4 shadow-xs transition-shadow hover:shadow-[0_8px_24px_-12px_rgb(29_59_51/0.25)]"
+      aria-busy={busy}
+    >
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="truncate font-medium" title={doc.title}>
+        <FileIcon filename={doc.filename} />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate font-semibold text-ink" title={doc.title}>
             {doc.title}
           </h3>
           <p className="mt-0.5 truncate text-xs text-stone-500" title={doc.filename}>
@@ -250,7 +271,7 @@ function DocumentCard({
         </div>
         <StatusBadge status={doc.status} />
       </div>
-      <p className="mt-2 text-xs text-stone-500">{meta.join(" · ")}</p>
+      <p className="mt-2 pl-12 text-xs text-stone-500">{meta.join(" · ")}</p>
 
       <div aria-live="polite">
         {doc.status === "processing" && (
@@ -283,7 +304,7 @@ function DocumentCard({
         </p>
       )}
 
-      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs font-medium">
+      <div className="mt-3 flex flex-wrap items-center gap-1 border-t border-stone-100 pt-2.5 text-xs font-medium">
         <input
           ref={replaceRef}
           type="file"
@@ -301,17 +322,17 @@ function DocumentCard({
           type="button"
           disabled={busy || doc.status === "processing"}
           onClick={() => replaceRef.current?.click()}
-          className="text-accent underline-offset-2 hover:underline disabled:text-stone-400 disabled:no-underline"
+          className="rounded-lg px-2 py-1 text-accent hover:bg-accent-soft disabled:text-stone-400 disabled:hover:bg-transparent"
           aria-label={`Upload a new version of ${doc.title}`}
         >
-          Replace with new version
+          Replace
         </button>
         {doc.status === "ready" && (
           <a
             href={`/api/documents/${doc.id}/file`}
             target="_blank"
             rel="noopener"
-            className="text-accent underline-offset-2 hover:underline"
+            className="rounded-lg px-2 py-1 text-accent hover:bg-accent-soft"
             aria-label={`Open ${doc.title}`}
           >
             Open
@@ -322,7 +343,7 @@ function DocumentCard({
             type="button"
             disabled={busy}
             onClick={restore}
-            className="text-accent underline-offset-2 hover:underline"
+            className="rounded-lg px-2 py-1 text-accent hover:bg-accent-soft"
           >
             Restore v{doc.previousVersion.version}
           </button>
@@ -331,7 +352,7 @@ function DocumentCard({
           type="button"
           disabled={busy}
           onClick={() => setConfirmDelete(true)}
-          className="ml-auto text-red-700 underline-offset-2 hover:underline"
+          className="ml-auto rounded-lg px-2 py-1 text-stone-500 hover:bg-red-50 hover:text-red-700"
           aria-label={`Delete ${doc.title}`}
         >
           Delete

@@ -1,11 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DocumentListResponse, DocumentSummary, HealthResponse, User } from "@papertrail/shared";
 import { ChatPanel } from "@/components/ChatPanel";
 import { DocumentsPanel } from "@/components/DocumentsPanel";
-import { Logo } from "@/components/Logo";
+import { Logo, LogoMark } from "@/components/Logo";
 import { ApiRequestError, api } from "@/lib/api";
 
 export default function Workspace() {
@@ -65,7 +66,8 @@ export default function Workspace() {
 
   if (!user) {
     return (
-      <main className="flex min-h-screen items-center justify-center p-6 text-sm text-stone-500">
+      <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-sm text-stone-500">
+        <LogoMark className="h-10 w-10 animate-pulse" />
         {loadError ? (
           <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-red-800">
             {loadError}
@@ -81,13 +83,18 @@ export default function Workspace() {
     // A fixed frame (see .app-frame in globals.css): the page never scrolls;
     // only the document list and the chat scroll, inside their panels.
     <div className="app-frame flex flex-col overflow-clip">
-      <header className="flex items-center justify-between gap-3 border-b border-stone-200 bg-white px-4 py-3">
-        <Logo small />
-        <div className="flex items-center gap-3 text-sm">
-          <span className="hidden truncate text-stone-600 sm:inline" title={user.email}>
-            {user.email}
+      <header className="flex items-center justify-between gap-3 border-b border-stone-200/80 bg-white/80 px-4 py-2.5 backdrop-blur sm:px-6">
+        <Link href="/" aria-label="Papertrail home">
+          <Logo small />
+        </Link>
+        <div className="flex items-center gap-2 text-sm">
+          <span className="hidden items-center gap-2 rounded-full border border-stone-200 bg-white py-1 pl-1 pr-3 sm:inline-flex" title={user.email}>
+            <span aria-hidden="true" className="flex h-6 w-6 items-center justify-center rounded-full bg-accent text-xs font-semibold uppercase text-white">
+              {user.email.slice(0, 1)}
+            </span>
+            <span className="max-w-[16rem] truncate text-stone-700">{user.email}</span>
           </span>
-          <button type="button" onClick={logout} className="rounded-md px-2 py-1 font-medium text-stone-700 hover:bg-stone-100">
+          <button type="button" onClick={logout} className="rounded-lg px-3 py-1.5 font-medium text-stone-600 hover:bg-stone-100 hover:text-ink">
             Sign out
           </button>
         </div>
@@ -117,14 +124,14 @@ export default function Workspace() {
             type="button"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`flex-1 py-2 text-sm font-medium ${tab === t ? "border-b-2 border-accent text-accent" : "text-stone-500"}`}
+            className={`flex-1 py-2.5 text-sm font-medium ${tab === t ? "border-b-2 border-accent text-accent" : "text-stone-500"}`}
           >
             {t === "chat" ? "Ask" : `Documents (${documents.length})`}
           </button>
         ))}
       </div>
 
-      <main className="flex min-h-0 flex-1 gap-4 p-4 lg:grid lg:grid-cols-[22rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
+      <main className="flex min-h-0 flex-1 gap-5 p-3 sm:p-5 lg:grid lg:grid-cols-[22rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
         <div className={`${tab === "docs" ? "flex" : "hidden"} min-h-0 w-full flex-col lg:flex`}>
           <DocumentsPanel documents={documents} loaded={loaded} maxUploadMb={health?.maxUploadMb ?? 25} onChanged={onChanged} />
         </div>
