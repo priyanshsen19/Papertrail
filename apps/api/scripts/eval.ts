@@ -29,8 +29,8 @@ interface Case {
 }
 
 const base = loadConfig();
-if (base.provider === "extractive" && !process.env.EVAL_ALLOW_EXTRACTIVE) {
-  console.error("Set GEMINI_API_KEY or ANTHROPIC_API_KEY in .env (or EVAL_ALLOW_EXTRACTIVE=1) to run the evaluation.");
+if (base.providers.length === 0 && !process.env.EVAL_ALLOW_EXTRACTIVE) {
+  console.error("Set GROQ_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY in .env (or EVAL_ALLOW_EXTRACTIVE=1) to run the evaluation.");
   process.exit(1);
 }
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "papertrail-eval-"));

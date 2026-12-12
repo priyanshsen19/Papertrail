@@ -15,6 +15,8 @@ function int(name: string, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+export type LlmProvider = "groq" | "gemini" | "anthropic";
+
 export interface Config {
   port: number;
   dataDir: string;
@@ -27,8 +29,16 @@ export interface Config {
    * a hop count or a list such as "loopback, uniquelocal".
    */
   trustProxy: string | number;
-  /** Which provider answers: chosen by LLM_PROVIDER, else whichever key is set. */
-  provider: "gemini" | "anthropic" | "extractive";
+  /**
+   * Providers to try, in order (llm/chain.ts): LLM_PROVIDER as a comma list
+   * ("groq,gemini"), else every provider with a key, Groq first. Empty means
+   * extractive mode (no model).
+   */
+  providers: LlmProvider[];
+  groqApiKey: string | null;
+  groqModel: string;
+  /** gpt-oss reasoning effort ("low" | "medium" | "high"), or null to send none. */
+  groqReasoningEffort: "low" | "medium" | "high" | null;
   anthropicApiKey: string | null;
   /** One or more keys (GEMINI_API_KEY=key1,key2): tried in order, failing over on quota or key errors. */
   geminiApiKeys: string[];
@@ -64,12 +74,24 @@ export function parseKeys(raw: string | undefined): string[] {
   return [...new Set((raw ?? "").split(/[\s,;]+/).map((k) => k.trim()).filter(Boolean))];
 }
 
-function pickProvider(gemini: boolean, anthropic: string | null): Config["provider"] {
-  const wanted = process.env.LLM_PROVIDER?.trim().toLowerCase();
-  if (wanted === "gemini" || wanted === "anthropic" || wanted === "extractive") return wanted;
-  if (gemini) return "gemini";
-  if (anthropic) return "anthropic";
-  return "extractive";
+const PROVIDER_ORDER: LlmProvider[] = ["groq", "gemini", "anthropic"];
+
+/** LLM_PROVIDER ("groq,gemini", "gemini", "extractive"), limited to providers that have a key. */
+export function pickProviders(raw: string | undefined, hasKey: Record<LlmProvider, boolean>): LlmProvider[] {
+  const wanted = (raw ?? "")
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (wanted.includes("extractive")) return [];
+  const order = wanted.length ? wanted.filter((p): p is LlmProvider => (PROVIDER_ORDER as string[]).includes(p)) : PROVIDER_ORDER;
+  return [...new Set(order)].filter((p) => hasKey[p]);
+}
+
+function parseEffort(raw: string | undefined): Config["groqReasoningEffort"] {
+  const value = raw?.trim().toLowerCase();
+  if (!value) return "low";
+  if (value === "off" || value === "none") return null;
+  return value === "medium" || value === "high" ? value : "low";
 }
 
 // Default: only the Next.js proxy on localhost. Behind a hosting proxy on a
@@ -102,13 +124,17 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   const dataDir = process.env.DATA_DIR ?? "./data";
   const anthropicApiKey = process.env.ANTHROPIC_API_KEY?.trim() || null;
   const geminiApiKeys = parseKeys(process.env.GEMINI_API_KEY);
+  const groqApiKey = process.env.GROQ_API_KEY?.trim() || null;
   return {
     port: int("API_PORT", 4000),
     dataDir: path.isAbsolute(dataDir) ? dataDir : path.join(repoRoot, dataDir),
     maxUploadBytes: int("MAX_UPLOAD_MB", 25) * 1024 * 1024,
     cookieSecure: process.env.COOKIE_SECURE === "true",
     trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
-    provider: pickProvider(geminiApiKeys.length > 0, anthropicApiKey),
+    providers: pickProviders(process.env.LLM_PROVIDER, { groq: !!groqApiKey, gemini: geminiApiKeys.length > 0, anthropic: !!anthropicApiKey }),
+    groqApiKey,
+    groqModel: process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b",
+    groqReasoningEffort: parseEffort(process.env.GROQ_REASONING_EFFORT),
     anthropicApiKey,
     geminiApiKeys,
     geminiModel: process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash",

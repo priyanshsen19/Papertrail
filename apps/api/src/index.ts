@@ -15,7 +15,7 @@ const app = createApp({ db, config, queue, model });
 const server = app.listen(config.port, "127.0.0.1", () => {
   logEvent("ready", { url: `http://127.0.0.1:${config.port}`, data: config.dataDir });
   logEvent("answers", {
-    by: model.mode === "llm" ? label : "extractive (no GEMINI_API_KEY or ANTHROPIC_API_KEY set): verbatim passages only",
+    by: model.mode === "llm" ? label : "extractive (no GROQ_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY set): verbatim passages only",
     verified: true,
   });
   logEvent("sign-in", {

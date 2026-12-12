@@ -16,7 +16,7 @@ export function makeTestApp(
   auth: Pick<AppDeps, "mailer" | "google"> = { mailer: null, google: null },
 ) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "papertrail-test-"));
-  const config = loadConfig({ dataDir, anthropicApiKey: null, geminiApiKeys: [], provider: "extractive", cookieSecure: false, ...overrides });
+  const config = loadConfig({ dataDir, anthropicApiKey: null, geminiApiKeys: [], groqApiKey: null, providers: [], cookieSecure: false, ...overrides });
   const db = openDatabase(dataDir);
   const queue = new IngestQueue(db, dataDir);
   const app = createApp({ db, config, queue, model, rateLimit: false, ...auth });

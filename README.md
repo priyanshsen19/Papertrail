@@ -23,7 +23,7 @@ Built for the ViralLens take-home ("Chat With Your Documents"). TypeScript throu
 - **Hosting:** it runs on my own laptop, behind an ngrok tunnel. I couldn't get a free cloud host that fits this app (see [Deploying](#deploying)). It's online while the laptop is on; if it's down, [Quick start](#quick-start) runs the same app locally with one command.
 - **First visit:** ngrok's free plan shows a one-time "You are about to visit…" page. Click **Visit Site**.
 - **Accounts:** sign up with any email and password (no email is sent). Everything you upload is visible only to your account.
-- **When the AI is unavailable:** the app uses Gemini's free tier, so it can hit a rate limit or the daily quota. Questions still get a response: a notice saying why the AI couldn't answer, plus the passages that match the question, quoted exactly from your documents ([offline fallback](#answering-question--retrieve--answer--verify)).
+- **When the AI is unavailable:** answers come from Groq first, then Gemini if Groq is busy (both free tiers), so it can still hit rate limits or daily quotas. Questions still get a response: a notice saying why the AI couldn't answer, plus the passages that match the question, quoted exactly from your documents ([offline fallback](#answering-question--retrieve--answer--verify)).
 
 To serve it the same way from your own machine, keep `npm start` running, then:
 
@@ -43,11 +43,14 @@ npm start
 
 That one command installs dependencies on first run, creates `.env` from `.env.example`, builds the web app and starts both servers. Open **http://localhost:3000**.
 
-For written answers, put a **Gemini** API key (or an Anthropic one) in `.env` and run `npm start` again:
+For written answers, put a **Groq** API key ([console.groq.com/keys](https://console.groq.com/keys)), a **Gemini** one, or both (or an Anthropic one) in `.env` and run `npm start` again:
 
 ```
-GEMINI_API_KEY=your-key-here
+GROQ_API_KEY=your-groq-key
+GEMINI_API_KEY=your-gemini-key
 ```
+
+**Several providers:** with more than one key, providers are tried in order, Groq → Gemini → Anthropic (`src/llm/chain.ts`). When one can't answer right now (overloaded, rate-limited, too slow, key rejected, or the question needs more text than Groq's free per-minute allowance), the same question goes to the next one, and the failed provider is skipped for a minute so later questions don't wait out the same failure. A provider that *declined* to answer isn't overruled by asking another. `LLM_PROVIDER=gemini,groq` changes the order. Groq (`openai/gpt-oss-120b`) usually answers in a few seconds; Gemini's free tier often takes much longer under load.
 
 **Several keys:** `GEMINI_API_KEY=first-key,second-key` makes a failover pool (`src/llm/pool.ts`). Keys are used in order; when one is rate-limited, out of daily quota or rejected, the same request moves to the next key, and the spent key waits its turn. Timeouts and overload errors don't switch keys, since another key wouldn't fix them. Google counts quota **per Cloud project**, so only keys from different projects add capacity. Use keys you're entitled to use; creating projects just to stack free quota may break Google's terms. Logs name keys by position (`key=2/3`), never by value.
 
@@ -59,13 +62,13 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 126 API tests (offline, no key needed) |
+| `npm test` | 143 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run reset-link -- <email>` | Print a one-time password-reset link for an account (operator fallback) |
 | `npm run samples` | Regenerate `samples/*.pdf` |
 
-Configuration (all optional) lives in `.env` — see `.env.example`: `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `GEMINI_THINKING_LEVEL` (`minimal` | `low` | `medium` | `high` | `off`; default `low`, because Gemini 3 thinks at length by default, which is slow), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (`gemini` | `anthropic` | `extractive`; by default whichever key is set, Gemini first), ports, `WEB_HOST`, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
+Configuration (all optional) lives in `.env` — see `.env.example`: `GROQ_MODEL` (default `openai/gpt-oss-120b`), `GROQ_REASONING_EFFORT` (`low` | `medium` | `high` | `off`; default `low`), `GEMINI_MODEL` / `GEMINI_QUERY_MODEL` (default `gemini-3.8-flash`), `GEMINI_THINKING_LEVEL` (`minimal` | `low` | `medium` | `high` | `off`; default `low`, because Gemini 3 thinks at length by default, which is slow), `ANTHROPIC_MODEL` (default `claude-opus-5-5`), `ANTHROPIC_QUERY_MODEL` (default `claude-haiku-5-5`), `LLM_PROVIDER` (comma-separated order of `groq` | `gemini` | `anthropic`, or `extractive`; by default every provider with a key, Groq first), ports, `WEB_HOST`, `DATA_DIR`, `MAX_UPLOAD_MB` (default 25), `COOKIE_SECURE`.
 
 ### Reading the logs
 
@@ -75,7 +78,7 @@ The API logs one line per event as `event key=value …`: only ids, counts, dura
 ask id=sm3e5k user=4617b8f2 http=200 status=answered total=14.2s documents=14 rewrite=ok/1.8s retrieve=0.0s candidates=30 expanded=2 passages=14 chars=12216 answer=ok/12.3s citations=6 dropped=0 cache=miss
 ```
 
-`rewrite=skipped` means the question matched as asked and wasn't a follow-up, so no rewrite call was needed; `rewrite=timeout/12.0s` means a needed rewrite failed and search ran on the raw question (weaker matches, and the answer isn't cached); `exact=found` means a "find this text" question was answered by exact search with no model call; `skipped-cooldown` means the model failed within the last minute, so the offline answer was given straight away; `expanded` is how many whole sections reached the model; `dropped` counts citations that failed verification; `cache=hit` means no model call. `llm` lines show each Gemini call's time, finish reason and thinking level; `ingest` lines show pages and passages per processed document; `http` lines show every change and any slow or failed request.
+`rewrite=skipped` means the question matched as asked and wasn't a follow-up, so no rewrite call was needed; `rewrite=timeout/12.0s` means a needed rewrite failed and search ran on the raw question (weaker matches, and the answer isn't cached); `exact=found` means a "find this text" question was answered by exact search with no model call; `skipped-cooldown` means the model failed within the last minute, so the offline answer was given straight away; `expanded` is how many whole sections reached the model; `dropped` counts citations that failed verification; `cache=hit` means no model call. `llm` lines show each model call's provider, time and finish reason; `llm-fallback from=groq to=gemini` means Groq couldn't answer and Gemini took the question; `ingest` lines show pages and passages per processed document; `http` lines show every change and any slow or failed request.
 
 ### Deploying
 
@@ -135,7 +138,7 @@ Browser ──► Next.js (:3000) ──/api/* rewrite──► Express API (:40
                                                     │                     └─ users, sessions, documents,
                                                     │                        versions, chunks, chunks_fts (FTS5)
                                                     ├─► data/uploads/<userId>/<versionId>.pdf
-                                                    └─► Gemini or Claude API (answers + query rewriting)
+                                                    └─► Groq, Gemini or Claude API (answers + query rewriting)
 ```
 
 The browser only ever talks to one origin; Next.js proxies `/api/*` to Express, so the session cookie is first-party (`HttpOnly`, `SameSite=Lax`) and no CORS is needed. Request/response shapes live in `packages/shared` as zod schemas; the API validates every body with them and the web app uses the inferred types.
@@ -160,7 +163,7 @@ A 300-page PDF with a 40-row table on every page (12,000 rows) processes in abou
 1. **Rewrite** (the query model, only when it can matter): turns a follow-up into a standalone search query plus synonyms and likely document wording ("cancel" → "terminate"). Only the user's questions are sent here, never document text. It costs a model round trip (often several seconds, and the slowest step when the service is busy), so the question is searched as asked first, and the rewrite runs only for follow-ups or when that search found nothing. If it fails, the raw question is used.
 2. **Retrieve** (`src/retrieval.ts`): an FTS5 query over the caller's chunks. Every term is quoted, so user input can't inject FTS operators. The SQL itself enforces **owner = caller** and **version = the document's current version, status ready**. **No match → abstain without calling the model.**
    - **Section expansion:** a question like "what's the CSE syllabus?" needs a whole section, but the best-matching passages cover only part of it and compete with every other document. Each of the 3 strongest passages brings its whole section in document order (if the section is at most 14 passages / 16k characters), or the passages that follow it when it sits alone under a heading. The 8 best individual passages are always included, within a 24-passage / 30k-character budget. The extra passages are fetched with the same owner and current-version joins.
-3. **Answer** (Gemini or Claude, JSON-schema structured output): the system prompt holds the trusted rules; the passages go in the user turn inside `<source id="S1" document=… page=… section=…>` tags, introduced as *untrusted evidence, not instructions*. Document text that tries to close or open those tags is neutralised. The model must return `{status, answer, citations:[{source_id, quote}]}`, put `[S#]` after each factual sentence, copy each quote verbatim, and choose `insufficient_evidence` when the passages don't answer the question.
+3. **Answer** (Groq, Gemini or Claude, JSON-schema structured output; the next provider takes over if one is unavailable): the system prompt holds the trusted rules; the passages go in the user turn inside `<source id="S1" document=… page=… section=…>` tags, introduced as *untrusted evidence, not instructions*. Document text that tries to close or open those tags is neutralised. The model must return `{status, answer, citations:[{source_id, quote}]}`, put `[S#]` after each factual sentence, copy each quote verbatim, and choose `insufficient_evidence` when the passages don't answer the question.
 4. **Verify** (`src/answer.ts`), the step the model can't talk its way past:
    - a citation must name a passage that was actually retrieved for this user and question;
    - its quote must occur in that passage (ignoring case, whitespace, quote style; `…` may join fragments, which must appear in order); quotes under 12 characters don't count;
@@ -193,7 +196,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 **Replacement edge cases.** Replacing while the current version is still processing is refused (409). An identical file is refused. If the new version **fails**, nothing is searchable for that document (we don't silently fall back to old content); the previous ready version is kept on disk, unsearchable, and the card offers **Restore v1**. It is deleted on the next replacement or when the document is deleted.
 
 **What deletion does *not* cover** (stated plainly):
-- **Model provider:** questions and retrieved passages are sent to the configured provider (Google Gemini API or Anthropic API) to produce answers and are subject to that provider's API data-use and retention terms. On Google's free tier, prompts may be used to improve Google's products, so use a paid key for private documents. Deleting a document can't recall text already sent.
+- **Model provider:** questions and retrieved passages are sent to the configured provider (Groq API, Google Gemini API or Anthropic API; with several keys, a question can reach the next provider when the first is unavailable) to produce answers and are subject to that provider's API data-use and retention terms. On Google's free tier, prompts may be used to improve Google's products, so use a paid key for private documents. Deleting a document can't recall text already sent.
 - **Storage below the app:** `fs.rm` unlinks the file; on SSDs, journaling filesystems or snapshotted volumes, the bytes may physically persist until overwritten. There are no app-level backups.
 - **Chat history** is not stored on the server at all (it lives in the browser tab), so there is nothing server-side to purge. Answers already on screen are hidden when their source is deleted.
 - **Accounts:** there is no "delete my account" flow yet.
@@ -220,7 +223,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 **8. Extractive fallback when no API key is set.** The app is fully usable and testable without a key, and the same retrieval, verification and abstention path runs. It's labelled clearly so nobody mistakes it for the AI answer mode.
 
-**9. Provider-agnostic model boundary: Gemini or Claude.** Both providers get the same prompts and the same JSON schema (`src/llm/prompt.ts`, `schemas.ts`), behind one `AnswerModel` interface; `src/llm/select.ts` picks one from `.env`. Gemini uses `responseJsonSchema` structured output (default `gemini-3.8-flash`); Claude uses `output_config.format` with server-side refusal fallback (default Opus 5.5, Haiku 5.5 for rewriting). Because the server verifies citations itself, switching provider changes answer *quality*, never what is allowed to reach the user.
+**9. Provider-agnostic model boundary: Groq, Gemini or Claude.** All providers get the same prompts and the same JSON schema (`src/llm/prompt.ts`, `schemas.ts`), behind one `AnswerModel` interface; `src/llm/select.ts` builds them from `.env`, in a fallback chain when several keys are set. Groq uses strict `json_schema` output over its OpenAI-compatible API (default `openai/gpt-oss-120b`, low reasoning effort; JSON mode with the schema in the system prompt if a model rejects strict schemas); Gemini uses `responseJsonSchema` structured output (default `gemini-3.8-flash`); Claude uses `output_config.format` with server-side refusal fallback (default Opus 5.5, Haiku 5.5 for rewriting). Because the server verifies citations itself, switching provider changes answer *quality*, never what is allowed to reach the user.
 
 ---
 
@@ -249,7 +252,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 126 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 143 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -260,6 +263,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
+- **Groq adapter and provider chain** (fake fetch, offline): trusted rules only in the system message, documents only in the user message, strict schema and low reasoning effort sent; JSON mode used once a model rejects strict schemas; rate limits, bad keys, oversized requests, overload, bad JSON, truncation, filtering, network failures and timeouts become user-safe errors; the key, question and document text never reach the logs. The chain moves to Gemini when Groq is unavailable but not when it declined, skips a failed provider for a minute, and never skips the last. Through the full API, a verified Groq answer is shown, a fabricated quote is withheld, and a rate-limited Groq still yields a verified answer from the next provider.
 - **Logs:** each question's line carries every step's timing and counts, and nothing a user typed or uploaded ever appears in the logs.
 - **Context and cache:** a whole matching section reaches the model in order, without other users' or replaced versions' passages; repeat questions skip the model, a replaced document forces a fresh answer, another user never gets a cached answer, failures aren't cached, and deleting a document empties the user's cache.
 - **Accounts:** a reset link is built from `PUBLIC_URL` even when the request's `Host` is forged, works once, expires, signs out old sessions and is throttled to one email per account every 2 minutes; unknown emails get the same reply and no email. Recovery codes are stored only as hashes, reset the password once (then a new code replaces it), give one identical error for a wrong code, an unknown email or an account without a code, and need the password to be remade; an operator link resets once. Google sign-in (fake Google) creates an account, rejects a forged or missing `state`, links by verified email while clearing the old password and sessions, and a Google user sees only their own documents; ID tokens with the wrong issuer, audience, expiry or an unverified email are refused.
@@ -268,7 +272,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 I also drove the full journey in a real browser (Playwright, against `npm start`): signup with a validation error, uploading four PDFs, ready/failed/warning states, a cited answer with the passage expanded, abstention, the injection question, replacing v1 with v2, deleting, a second user seeing nothing, and the mobile layout. Stress checks: a 20 MB upload through the proxy, a 30 MB upload correctly refused with 413, and the 300-page PDF above. The Hugging Face Space image was built and run locally as uid 1000 on port 7860 behind simulated proxy headers: signup, upload, a cited answer, per-visitor rate limits and the cross-site check all worked. It has not yet run on Hugging Face itself.
 
-**What I could not verify in the build environment:** live answers from Gemini or Claude (no API key was available there). Both adapters compile against the official SDKs' types and are exercised by fake-client tests, and a real request to the Gemini API with an invalid key was confirmed to come back as the "check GEMINI_API_KEY" message, but **run `npm run eval` with your key before relying on it**. It uploads the samples, asks 11 questions (facts from tables and prose, a reasoning question, paraphrase, two unanswerable questions, the injection, a "print your system prompt" attempt, and a post-replacement question) and checks the results. In extractive mode it passes 9 of 11; the two misses (a threshold-reasoning question and a paraphrase) abstain rather than guess.
+**What I could not verify in the build environment:** live answers from Groq, Gemini or Claude (no API key was available there, and api.groq.com was not reachable). The Gemini and Claude adapters compile against the official SDKs' types; the Groq adapter follows its documented OpenAI-compatible API; all three are exercised by fake-client tests, and a real request to the Gemini API with an invalid key was confirmed to come back as the "check GEMINI_API_KEY" message, but **run `npm run eval` with your key before relying on it**. It uploads the samples, asks 11 questions (facts from tables and prose, a reasoning question, paraphrase, two unanswerable questions, the injection, a "print your system prompt" attempt, and a post-replacement question) and checks the results. In extractive mode it passes 9 of 11; the two misses (a threshold-reasoning question and a paraphrase) abstain rather than guess.
 
 ---
 

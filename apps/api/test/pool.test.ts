@@ -106,7 +106,7 @@ describe("API key pool", () => {
   });
 
   it("is used when more than one Gemini key is configured", () => {
-    const base = { dataDir: "/tmp/x", anthropicApiKey: null, provider: "gemini" as const };
+    const base = { dataDir: "/tmp/x", anthropicApiKey: null, groqApiKey: null, providers: ["gemini" as const] };
     const one = selectModel(loadConfig({ ...base, geminiApiKeys: ["k1"] }));
     const two = selectModel(loadConfig({ ...base, geminiApiKeys: ["k1", "k2"] }));
     expect(one.model).toBeInstanceOf(GeminiModel);

@@ -8,8 +8,8 @@ Read `README.md` for the product and architecture; this file is how to work on i
 
 - TypeScript everywhere. npm workspaces.
 - `apps/api` — Express 5 API (run with `tsx`, no build step). SQLite via better-sqlite3,
-  FTS5 for retrieval, pdf.js for extraction, Gemini (`@google/genai`) or Claude
-  (`@anthropic-ai/sdk`) for answers, chosen by `src/llm/select.ts`.
+  FTS5 for retrieval, pdf.js for extraction, Groq (plain fetch), Gemini (`@google/genai`) or Claude
+  (`@anthropic-ai/sdk`) for answers, chosen by `src/llm/select.ts` (a fallback chain, `src/llm/chain.ts`, when several keys are set).
 - `apps/web` — Next.js (App Router) + Tailwind v4. Client components call `/api/*`,
   which Next rewrites to the Express server (same origin, no CORS).
 - `packages/shared` — zod schemas + types for every request/response. The API validates
@@ -22,7 +22,7 @@ Read `README.md` for the product and architecture; this file is how to work on i
 - `npm test` — API test suite (vitest + supertest, offline, no API key needed)
 - `npm run typecheck` — all workspaces
 - `npm run samples` — regenerate `samples/*.pdf`
-- `npm run eval` — live answer-quality checks against the configured model (needs `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`)
+- `npm run eval` — live answer-quality checks against the configured model (needs `GROQ_API_KEY`, `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`)
 - `npm run reset-link -- <email>` — one-time password-reset link for an account (operator fallback)
 
 Run `npm test` and `npm run typecheck` after every change. Never claim they pass without running them.

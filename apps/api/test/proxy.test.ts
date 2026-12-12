@@ -18,7 +18,7 @@ afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
 
 function appBehindProxy(trustProxy: string) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "papertrail-proxy-"));
-  const config = loadConfig({ dataDir, provider: "extractive", anthropicApiKey: null, geminiApiKeys: [], trustProxy });
+  const config = loadConfig({ dataDir, anthropicApiKey: null, geminiApiKeys: [], groqApiKey: null, providers: [], trustProxy });
   const db = openDatabase(dataDir);
   const app = createApp({ db, config, queue: new IngestQueue(db, dataDir), model: new ExtractiveModel(), rateLimit: true });
   cleanups.push(() => {
