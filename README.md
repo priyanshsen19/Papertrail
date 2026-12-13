@@ -18,20 +18,13 @@ Built for the ViralLens take-home ("Chat With Your Documents"). TypeScript throu
 
 ## Live demo
 
-**App:** https://property-chowder-tiptop.ngrok-free.dev
+**App:** https://3-111-184-1.sslip.io
 
 **Demo video:** [https://drive.google.com/file/d/1e-y3eplJjxiGtndPHy8B223UpBBkEV1f/view?usp=sharing](https://drive.google.com/file/d/1e-y3eplJjxiGtndPHy8B223UpBBkEV1f/view?usp=sharing)
 
-- **Hosting:** it runs on my own laptop, behind an ngrok tunnel. I couldn't get a free cloud host that fits this app (see [Deploying](#deploying)). It's online while the laptop is on; if it's down, [Quick start](#quick-start) runs the same app locally with one command.
-- **First visit:** ngrok's free plan shows a one-time "You are about to visit…" page. Click **Visit Site**.
-- **Accounts:** sign up with any email and password (no email is sent). Everything you upload is visible only to your account.
+- **Hosting:** an AWS EC2 instance (`t3.micro`, Ubuntu, Mumbai region) set up with the one-command script in [deploy/aws/README.md](deploy/aws/README.md): the app runs as a systemd service behind Caddy, which serves HTTPS with a Let's Encrypt certificate. `sslip.io` is a free DNS name that points at the server's IP, so no domain was bought. Accounts and documents live on the server's disk and survive restarts. If it's ever down, [Quick start](#quick-start) runs the same app locally with one command.
+- **Accounts:** sign up with any email and password (no email is sent). Save the recovery code shown after signup: it is the way back in if you forget the password. Everything you upload is visible only to your account.
 - **When the AI is unavailable:** answers come from Groq first, then Gemini if Groq is busy (both free tiers), so it can still hit rate limits or daily quotas. Questions still get a response: a notice saying why the AI couldn't answer, plus the passages that match the question, quoted exactly from your documents ([offline fallback](#answering-question--retrieve--answer--verify)).
-
-To serve it the same way from your own machine, keep `npm start` running, then:
-
-```bash
-ngrok http http://localhost:3000 --url https://<your-static-domain>.ngrok-free.dev
-```
 
 ---
 
@@ -87,23 +80,23 @@ ask id=sm3e5k user=4617b8f2 http=200 status=answered total=14.2s documents=14 re
 Papertrail needs **one long-running server** (SQLite, uploaded files and a background ingest queue live on the machine), so serverless hosts such as Vercel or Firebase don't fit: the API wouldn't exist and data wouldn't survive. Two ready-made routes:
 
 - **Hugging Face Spaces (free, no card)**: [deploy/huggingface/](deploy/huggingface/) holds a Docker Space (a `Dockerfile` that clones this repo, plus the Space's `README.md`). Set `GEMINI_API_KEY` as a Space secret. The free tier has no persistent disk, so **accounts and documents reset whenever the Space restarts**; [.github/workflows/keep-alive.yml](.github/workflows/keep-alive.yml) pings it every 6 hours so it doesn't sleep. Fine for a review window, not for real use.
-- **Any Ubuntu VM (data persists)**: [deploy/oracle/README.md](deploy/oracle/README.md): one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. Written for Oracle's Always Free VM; works the same on AWS, Google Cloud or Azure. AWS EC2 steps: [deploy/aws/README.md](deploy/aws/README.md).
+- **Any Ubuntu VM (data persists)**: [deploy/oracle/README.md](deploy/oracle/README.md): one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. Written for Oracle's Always Free VM; works the same on AWS, Google Cloud or Azure. AWS EC2 steps (what the live demo uses): [deploy/aws/README.md](deploy/aws/README.md).
 
-- **Your own machine + a tunnel (what the live demo uses)**: `npm start`, then `ngrok http http://localhost:3000 --url <your static ngrok domain>` (or `cloudflared tunnel --url http://localhost:3000` for a temporary URL). Data stays on your disk; the app is up while the machine is.
+- **Your own machine + a tunnel**: `npm start`, then `ngrok http http://localhost:3000 --url <your static ngrok domain>` (or `cloudflared tunnel --url http://localhost:3000` for a temporary URL). Data stays on your disk; the app is up while the machine is.
 
 Behind a hosting proxy, set `TRUST_PROXY` so rate limits see each visitor's IP (the Space sets `loopback, uniquelocal`).
 
 ### Sign-in options: Google and "Forgot password"
 
-Both are optional and off until configured. The sign-in page only shows what the server has set up, and the startup log says which are on (`sign-in google=on password_reset=on public_url=…`). Both need **`PUBLIC_URL`**, the address people open the app at (e.g. `https://property-chowder-tiptop.ngrok-free.dev`). Reset links and the Google return address are built from it, never from the request's `Host` header.
+Both are optional and off until configured. The sign-in page only shows what the server has set up, and the startup log says which are on (`sign-in google=on password_reset=on public_url=…`). Both need **`PUBLIC_URL`**, the address people open the app at (e.g. `https://3-111-184-1.sslip.io`). Reset links and the Google return address are built from it, never from the request's `Host` header.
 
 **Google sign-in** (Google Cloud Console, <https://console.cloud.google.com>):
 
 1. Pick or create a project.
 2. **APIs & Services → OAuth consent screen** (newer consoles call it **Google Auth Platform → Branding / Audience**). Choose **External**, then enter the app name "Papertrail", a support email and a developer contact email. Scopes: only `openid` and `email`, which need no review. While the app is in **Testing**, only the accounts listed under **Test users** can sign in; **Publish app** lets anyone with a Google account in.
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID**, type **Web application**.
-   - **Authorized JavaScript origins:** your `PUBLIC_URL`, e.g. `https://property-chowder-tiptop.ngrok-free.dev`, and `http://localhost:3000` for local use.
-   - **Authorized redirect URIs:** `PUBLIC_URL` + `/api/auth/google/callback`, e.g. `https://property-chowder-tiptop.ngrok-free.dev/api/auth/google/callback`, and `http://localhost:3000/api/auth/google/callback`.
+   - **Authorized JavaScript origins:** your `PUBLIC_URL`, e.g. `https://3-111-184-1.sslip.io`, and `http://localhost:3000` for local use.
+   - **Authorized redirect URIs:** `PUBLIC_URL` + `/api/auth/google/callback`, e.g. `https://3-111-184-1.sslip.io/api/auth/google/callback`, and `http://localhost:3000/api/auth/google/callback`.
 4. Copy the client ID and secret into `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, set `PUBLIC_URL`, and restart. The redirect URI must match `PUBLIC_URL` exactly (scheme, host, no trailing slash), or Google answers `redirect_uri_mismatch`. A `trycloudflare.com` URL changes on every restart, so each new one would have to be added again; a fixed domain avoids that.
 
 How it behaves: the flow runs on the server (authorization code + PKCE + a one-time `state` cookie), so the client secret never reaches the browser. Only a Google-verified email is accepted. A Google sign-in with the same email as an existing password account signs in to *that* account; because signup never proved ownership of the address, that account's password is cleared and its other sessions are signed out (the owner can set a new password with "Forgot password").
