@@ -19,6 +19,15 @@ export interface ModelTimeouts {
 
 export const MODEL_TIMEOUTS: ModelTimeouts = { rewriteMs: 12_000, answerMs: 48_000 };
 
+/**
+ * For a provider that is only a fallback (llm/chain.ts): it is asked after the
+ * first one already failed, often while it is itself overloaded, so waiting the
+ * full 48 s mostly delays the offline answer. 25 s still fits a healthy Gemini
+ * answer (observed 20–31 s on the free tier); past that, the user gets the
+ * offline answer instead of a near-minute wait.
+ */
+export const FALLBACK_TIMEOUTS: ModelTimeouts = { rewriteMs: 8_000, answerMs: 25_000 };
+
 export const TIMEOUT_MESSAGE =
   "The answer service took too long to respond. Please try again, or ask a narrower question.";
 

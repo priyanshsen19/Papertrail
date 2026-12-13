@@ -45,7 +45,7 @@ GROQ_API_KEY=your-groq-key
 GEMINI_API_KEY=your-gemini-key
 ```
 
-**Several providers:** with more than one key, providers are tried in order, Groq → Gemini → Anthropic (`src/llm/chain.ts`). When one can't answer right now (overloaded, rate-limited, too slow, key rejected, or the question needs more text than Groq's free per-minute allowance), the same question goes to the next one, and the failed provider is skipped for a minute so later questions don't wait out the same failure. A provider that *declined* to answer isn't overruled by asking another. `LLM_PROVIDER=gemini,groq` changes the order. Groq (`openai/gpt-oss-120b`) usually answers in a few seconds; Gemini's free tier often takes much longer under load.
+**Several providers:** with more than one key, providers are tried in order, Groq → Gemini → Anthropic (`src/llm/chain.ts`). When one can't answer right now (overloaded, rate-limited, too slow, key rejected, or the question needs more text than Groq's free per-minute allowance), the same question goes to the next one, and the failed provider is skipped for a minute so later questions don't wait out the same failure. A provider that *declined* to answer isn't overruled by asking another. A provider that is only the fallback gets shorter time limits (25 s for an answer instead of 48 s), since it's usually asked when things are already going wrong: past that, the offline answer comes back instead of a near-minute wait. `LLM_PROVIDER=gemini,groq` changes the order. Groq (`openai/gpt-oss-120b`) usually answers in a few seconds; Gemini's free tier often takes much longer under load.
 
 **Several keys:** `GEMINI_API_KEY=first-key,second-key` makes a failover pool (`src/llm/pool.ts`). Keys are used in order; when one is rate-limited, out of daily quota or rejected, the same request moves to the next key, and the spent key waits its turn. Timeouts and overload errors don't switch keys, since another key wouldn't fix them. Google counts quota **per Cloud project**, so only keys from different projects add capacity. Use keys you're entitled to use; creating projects just to stack free quota may break Google's terms. Logs name keys by position (`key=2/3`), never by value.
 
@@ -57,7 +57,7 @@ Without a key the app still works end to end in **extractive mode**: instead of 
 |---|---|
 | `npm start` | Production build + run (web :3000, API :4000) |
 | `npm run dev` | Same with hot reload |
-| `npm test` | 143 API tests (offline, no key needed) |
+| `npm test` | 145 API tests (offline, no key needed) |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run eval` | Live answer-quality checks against the configured model (needs a key) |
 | `npm run reset-link -- <email>` | Print a one-time password-reset link for an account (operator fallback) |
@@ -247,7 +247,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 
 ## Testing and verification
 
-`npm test` runs 143 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
+`npm test` runs 145 tests through the real HTTP API with real generated PDFs (offline, extractive model or a fake model):
 
 - **Auth:** signup/login/logout, hashed sessions and passwords, generic login errors, 401 on every private route, cross-origin POST rejected.
 - **Isolation:** user B gets 404 on user A's document for get, download, replace, restore, delete and scoped chat; B's searches never surface A's text, even when B has their own documents.
@@ -258,7 +258,7 @@ Answers are rendered as plain text, never Markdown or HTML, so a document can't 
 - **Verification & injection:** fabricated quotes, unretrieved sources and paraphrased quotes rejected; a "compromised model" that obeys the injected instruction has its answer withheld; document text can't break out of its `<source>` tag.
 - **Chunking:** no cross-page chunks, header repetition for long tables, overlap, very long lines.
 - **Gemini adapter** (fake client, offline): system instruction holds only trusted rules, documents only in the user turn, JSON schema sent; malformed JSON, safety blocks, truncation and a call that never returns become user-safe errors (504 within the time limit); through the full API, a verified Gemini answer is shown and a fabricated quote is withheld.
-- **Groq adapter and provider chain** (fake fetch, offline): trusted rules only in the system message, documents only in the user message, strict schema and low reasoning effort sent; JSON mode used once a model rejects strict schemas; rate limits, bad keys, oversized requests, overload, bad JSON, truncation, filtering, network failures and timeouts become user-safe errors; the key, question and document text never reach the logs. The chain moves to Gemini when Groq is unavailable but not when it declined, skips a failed provider for a minute, and never skips the last. Through the full API, a verified Groq answer is shown, a fabricated quote is withheld, and a rate-limited Groq still yields a verified answer from the next provider.
+- **Groq adapter and provider chain** (fake fetch, offline): trusted rules only in the system message, documents only in the user message, strict schema and low reasoning effort sent; JSON mode used once a model rejects strict schemas; rate limits, bad keys, oversized requests, overload, bad JSON, truncation, filtering, network failures and timeouts become user-safe errors; the key, question and document text never reach the logs. The chain moves to Gemini when Groq is unavailable but not when it declined, skips a failed provider for a minute, never skips the last, and gives Gemini shorter time limits only when it is the fallback. Through the full API, a verified Groq answer is shown, a fabricated quote is withheld, and a rate-limited Groq still yields a verified answer from the next provider.
 - **Logs:** each question's line carries every step's timing and counts, and nothing a user typed or uploaded ever appears in the logs.
 - **Context and cache:** a whole matching section reaches the model in order, without other users' or replaced versions' passages; repeat questions skip the model, a replaced document forces a fresh answer, another user never gets a cached answer, failures aren't cached, and deleting a document empties the user's cache.
 - **Accounts:** a reset link is built from `PUBLIC_URL` even when the request's `Host` is forged, works once, expires, signs out old sessions and is throttled to one email per account every 2 minutes; unknown emails get the same reply and no email. Recovery codes are stored only as hashes, reset the password once (then a new code replaces it), give one identical error for a wrong code, an unknown email or an account without a code, and need the password to be remade; an operator link resets once. Google sign-in (fake Google) creates an account, rejects a forged or missing `state`, links by verified email while clearing the old password and sessions, and a Google user sees only their own documents; ID tokens with the wrong issuer, audience, expiry or an unverified email are refused.

@@ -51,7 +51,7 @@ export class GeminiModel implements AnswerModel {
     private readonly answerModel: string,
     private readonly queryModel: string,
     client?: GeminiClient,
-    private readonly timeouts: ModelTimeouts = MODEL_TIMEOUTS,
+    readonly timeouts: ModelTimeouts = MODEL_TIMEOUTS,
     /**
      * Gemini 3 models think before answering, by default at length; for
      * quoting passages back that mostly adds latency. null sends nothing.

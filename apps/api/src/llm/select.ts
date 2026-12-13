@@ -5,10 +5,11 @@ import { ExtractiveModel } from "./extractive.ts";
 import { GeminiModel } from "./gemini.ts";
 import { GroqModel } from "./groq.ts";
 import { KeyPool } from "./pool.ts";
-import { MODEL_TIMEOUTS } from "./timeouts.ts";
+import { FALLBACK_TIMEOUTS, MODEL_TIMEOUTS } from "./timeouts.ts";
 import type { AnswerModel } from "./types.ts";
 
-function build(config: Config, provider: LlmProvider): { model: AnswerModel; label: string } {
+/** `fallback`: this provider is asked only after an earlier one failed (shorter time limits). */
+function build(config: Config, provider: LlmProvider, fallback: boolean): { model: AnswerModel; label: string } {
   if (provider === "groq") {
     return {
       model: new GroqModel(config.groqApiKey!, config.groqModel, config.groqReasoningEffort),
@@ -24,12 +25,13 @@ function build(config: Config, provider: LlmProvider): { model: AnswerModel; lab
           config.geminiModel,
           config.geminiQueryModel,
           undefined,
-          MODEL_TIMEOUTS,
+          fallback ? FALLBACK_TIMEOUTS : MODEL_TIMEOUTS,
           config.geminiThinkingLevel,
           keys.length > 1 ? `${i + 1}/${keys.length}` : undefined,
         ),
     );
-    const base = `Gemini (${config.geminiModel}, thinking ${config.geminiThinkingLevel?.toLowerCase() ?? "default"}`;
+    const limit = fallback ? `, ${FALLBACK_TIMEOUTS.answerMs / 1000} s limit as fallback` : "";
+    const base = `Gemini (${config.geminiModel}, thinking ${config.geminiThinkingLevel?.toLowerCase() ?? "default"}${limit}`;
     return keys.length === 1
       ? { model: models[0]!, label: `${base})` }
       : { model: new KeyPool(models), label: `${base}, ${keys.length} keys with failover)` };
@@ -42,7 +44,7 @@ function build(config: Config, provider: LlmProvider): { model: AnswerModel; lab
 
 /** Pick the answer model from configuration. Keys never leave the server. */
 export function selectModel(config: Config): { model: AnswerModel; label: string } {
-  const built = config.providers.map((p) => ({ name: p, ...build(config, p) }));
+  const built = config.providers.map((p, i) => ({ name: p, ...build(config, p, i > 0) }));
   if (built.length === 0) return { model: new ExtractiveModel(), label: "extractive (no API key set)" };
   if (built.length === 1) return built[0]!;
   const entries: ChainEntry[] = built.map((b) => ({ name: b.name, model: b.model }));

@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AskResponse } from "@papertrail/shared";
 import { answerCache } from "../src/answerCache.ts";
 import { loadConfig, pickProviders } from "../src/config.ts";
-import { ProviderChain, PROVIDER_SKIP_MS } from "../src/llm/chain.ts";
+import { type ChainEntry, ProviderChain, PROVIDER_SKIP_MS } from "../src/llm/chain.ts";
+import { FALLBACK_TIMEOUTS, MODEL_TIMEOUTS } from "../src/llm/timeouts.ts";
 import { GROQ_URL, GroqModel } from "../src/llm/groq.ts";
 import { selectModel } from "../src/llm/select.ts";
 import { GeminiModel } from "../src/llm/gemini.ts";
@@ -268,6 +269,27 @@ describe("Choosing providers", () => {
     expect(both.label).not.toMatch(/secret/);
     expect(selectModel(loadConfig({ ...base, groqApiKey: "gk", geminiApiKeys: [], providers: ["groq"] })).model).toBeInstanceOf(GroqModel);
     expect(selectModel(loadConfig({ ...base, groqApiKey: null, geminiApiKeys: ["k"], providers: ["gemini"] })).model).toBeInstanceOf(GeminiModel);
+  });
+});
+
+describe("Fallback time limits", () => {
+  const base = { dataDir: "/tmp/x", anthropicApiKey: null };
+  const entries = (m: unknown) => (m as { entries: ChainEntry[] }).entries;
+
+  it("gives Gemini a shorter limit when it only backs up Groq, so a bad moment doesn't cost a minute", () => {
+    const { model, label } = selectModel(loadConfig({ ...base, groqApiKey: "gk", geminiApiKeys: ["k"], providers: ["groq", "gemini"] }));
+    const gemini = entries(model)[1]!.model as GeminiModel;
+    expect(gemini.timeouts).toEqual(FALLBACK_TIMEOUTS);
+    expect(FALLBACK_TIMEOUTS.answerMs).toBeLessThan(MODEL_TIMEOUTS.answerMs);
+    expect(label).toMatch(/25 s limit as fallback/);
+  });
+
+  it("keeps Gemini's full limit when it answers first or alone", () => {
+    const alone = selectModel(loadConfig({ ...base, groqApiKey: null, geminiApiKeys: ["k"], providers: ["gemini"] }));
+    expect((alone.model as GeminiModel).timeouts).toEqual(MODEL_TIMEOUTS);
+    expect(alone.label).not.toMatch(/fallback/);
+    const first = selectModel(loadConfig({ ...base, groqApiKey: "gk", geminiApiKeys: ["k"], providers: ["gemini", "groq"] }));
+    expect((entries(first.model)[0]!.model as GeminiModel).timeouts).toEqual(MODEL_TIMEOUTS);
   });
 });
 
