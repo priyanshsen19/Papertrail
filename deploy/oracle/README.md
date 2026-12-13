@@ -58,8 +58,8 @@ curl -fsSL https://raw.githubusercontent.com/priyanshsen19/Papertrail/main/deplo
 bash setup.sh
 ```
 
-It asks for your Gemini API key once, with hidden input. The key is written to
-`~/papertrail/.env` (mode 600) on the VM and nowhere else. When it finishes, it
+It asks once for your Groq and Gemini API keys, with hidden input (Enter skips one). They are written to
+`~/papertrail/.env` (mode 600) on the VM and nowhere else, and `PUBLIC_URL` is set to the HTTPS address. When it finishes, it
 prints your URL, e.g. `https://129-146-12-34.sslip.io`. The first visit can take
 a minute while Caddy obtains the certificate.
 

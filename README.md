@@ -87,7 +87,7 @@ ask id=sm3e5k user=4617b8f2 http=200 status=answered total=14.2s documents=14 re
 Papertrail needs **one long-running server** (SQLite, uploaded files and a background ingest queue live on the machine), so serverless hosts such as Vercel or Firebase don't fit: the API wouldn't exist and data wouldn't survive. Two ready-made routes:
 
 - **Hugging Face Spaces (free, no card)**: [deploy/huggingface/](deploy/huggingface/) holds a Docker Space (a `Dockerfile` that clones this repo, plus the Space's `README.md`). Set `GEMINI_API_KEY` as a Space secret. The free tier has no persistent disk, so **accounts and documents reset whenever the Space restarts**; [.github/workflows/keep-alive.yml](.github/workflows/keep-alive.yml) pings it every 6 hours so it doesn't sleep. Fine for a review window, not for real use.
-- **Any Ubuntu VM (data persists)**: [deploy/oracle/README.md](deploy/oracle/README.md): one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. Written for Oracle's Always Free VM; works the same on AWS, Google Cloud or Azure.
+- **Any Ubuntu VM (data persists)**: [deploy/oracle/README.md](deploy/oracle/README.md): one script installs Node and Caddy, runs the app as a systemd service and serves it over HTTPS. Written for Oracle's Always Free VM; works the same on AWS, Google Cloud or Azure. AWS EC2 steps: [deploy/aws/README.md](deploy/aws/README.md).
 
 - **Your own machine + a tunnel (what the live demo uses)**: `npm start`, then `ngrok http http://localhost:3000 --url <your static ngrok domain>` (or `cloudflared tunnel --url http://localhost:3000` for a temporary URL). Data stays on your disk; the app is up while the machine is.
 

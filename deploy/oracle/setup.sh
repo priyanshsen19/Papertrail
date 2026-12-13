@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Papertrail on an Oracle Cloud "Always Free" Ubuntu VM, in one command.
+# Papertrail on an Ubuntu VM (Oracle Cloud Always Free, AWS EC2, ...), in one command.
 #
 #   bash setup.sh
 #
@@ -9,8 +9,9 @@
 # What it does:
 #   1. installs Node.js 22, git, build tools and Caddy (HTTPS reverse proxy)
 #   2. adds swap on small VMs so the Next.js build doesn't run out of memory
-#   3. opens ports 80/443 in the VM's own firewall (Oracle images block them)
-#   4. clones/updates the repo, asks for your Gemini key once, writes .env
+#   3. opens ports 80/443 in the VM's own firewall (Oracle images block them;
+#      harmless elsewhere)
+#   4. clones/updates the repo, asks once for your Groq and Gemini keys, writes .env
 #   5. builds the web app and runs it as a systemd service (restarts on reboot)
 #   6. serves it over HTTPS at https://<your-ip-with-dashes>.sslip.io, or at
 #      DOMAIN=your.domain if you set one (its DNS must point at this VM)
@@ -106,21 +107,34 @@ set_env() { # set_env KEY VALUE: replace the KEY= line, or append it
   cat "$tmp" >.env && rm -f "$tmp"
 }
 
-current_key="$(sed -n 's/^GEMINI_API_KEY=//p' .env | head -1)"
-if [ -z "$current_key" ] && ! grep -qE '^ANTHROPIC_API_KEY=.+' .env; then
-  if [ -n "${GEMINI_API_KEY:-}" ]; then
-    gemini_key="$GEMINI_API_KEY"
-  else
-    say "Paste your Gemini API key (input is hidden; press Enter to skip and run without AI answers)"
-    read -r -s -p "GEMINI_API_KEY: " gemini_key; echo
+# Ask once for each provider key that isn't set yet (hidden input; Enter skips).
+# With both, Groq answers first and Gemini takes over when Groq is unavailable.
+ask_key() { # ask_key NAME "where to get it"
+  local name="$1" hint="$2" value
+  if grep -qE "^$name=.+" .env; then return; fi
+  value="${!name:-}"
+  if [ -z "$value" ]; then
+    say "Paste your $name ($hint). Input is hidden; press Enter to skip"
+    read -r -s -p "$name: " value; echo
   fi
-  [ -z "$gemini_key" ] || set_env GEMINI_API_KEY "$gemini_key"
-  unset gemini_key
+  [ -z "$value" ] || set_env "$name" "$value"
+}
+if ! grep -qE '^ANTHROPIC_API_KEY=.+' .env; then
+  ask_key GROQ_API_KEY "console.groq.com/keys"
+  ask_key GEMINI_API_KEY "aistudio.google.com/apikey"
+fi
+
+if [ -z "${DOMAIN:-}" ]; then
+  public_ip="$(curl -fsS4 https://api.ipify.org || true)"
+  [ -n "$public_ip" ] || die "Couldn't find this VM's public IP. Re-run with DOMAIN=your.domain bash setup.sh"
+  DOMAIN="${public_ip//./-}.sslip.io"
 fi
 set_env DATA_DIR "$DATA_DIR"
 set_env COOKIE_SECURE true
 set_env WEB_PORT 3000
 set_env WEB_HOST 127.0.0.1
+# Reset links and the Google sign-in return address are built from this.
+set_env PUBLIC_URL "https://$DOMAIN"
 
 # --- 5. Build and run as a service -----------------------------------------------
 say "Installing dependencies"
@@ -151,11 +165,6 @@ sudo systemctl enable papertrail >/dev/null
 sudo systemctl restart papertrail
 
 # --- 6. HTTPS ------------------------------------------------------------------
-if [ -z "${DOMAIN:-}" ]; then
-  public_ip="$(curl -fsS4 https://api.ipify.org || true)"
-  [ -n "$public_ip" ] || die "Couldn't find this VM's public IP. Re-run with DOMAIN=your.domain bash setup.sh"
-  DOMAIN="${public_ip//./-}.sslip.io"
-fi
 say "Configuring Caddy for https://$DOMAIN"
 sudo tee /etc/caddy/Caddyfile >/dev/null <<EOF
 $DOMAIN {
@@ -183,7 +192,8 @@ cat <<EOF
 
   The HTTPS certificate is issued on the first visit and can take a
   minute. If the page doesn't load, check that ports 80 and 443 are
-  open in the subnet's security list in the Oracle console.
+  open to the internet: the subnet's security list on Oracle, the
+  instance's security group on AWS.
 
   Logs:      journalctl -u papertrail -f
   Restart:   sudo systemctl restart papertrail
